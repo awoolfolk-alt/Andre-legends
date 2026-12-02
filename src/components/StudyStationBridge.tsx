@@ -457,6 +457,43 @@ export default function StudyStationBridge() {
           </div>
         </header>
 
+        <div
+          role="group"
+          aria-label="Study accessibility settings"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[#506b5c] bg-[#172521] px-3 py-2 sm:px-5"
+        >
+          <button
+            type="button"
+            onClick={() => updateAccessibility({ largeText: !accessibility.largeText })}
+            aria-pressed={accessibility.largeText}
+            aria-label={`Larger text ${accessibility.largeText ? "on" : "off"}`}
+            className={accessibilityButton(accessibility.largeText)}
+          >
+            <span aria-hidden="true" className="text-sm font-bold">A+</span>
+            Larger text · {accessibility.largeText ? "On" : "Off"}
+          </button>
+          <button
+            type="button"
+            onClick={() => updateAccessibility({ highContrast: !accessibility.highContrast })}
+            aria-pressed={accessibility.highContrast}
+            aria-label={`High contrast ${accessibility.highContrast ? "on" : "off"}`}
+            className={accessibilityButton(accessibility.highContrast)}
+          >
+            <span aria-hidden="true" className="font-bold">◐</span>
+            High contrast · {accessibility.highContrast ? "On" : "Off"}
+          </button>
+          <button
+            type="button"
+            onClick={() => updateAccessibility({ timersOff: !accessibility.timersOff })}
+            aria-pressed={accessibility.timersOff}
+            aria-label={`Typing Dojo timer ${accessibility.timersOff ? "off" : "on"}`}
+            className={accessibilityButton(accessibility.timersOff)}
+          >
+            Typing Dojo timer · {accessibility.timersOff ? "Off" : "On"}
+          </button>
+          {accessibilityError && <p role="alert" className="text-xs text-amber-200">{accessibilityError}</p>}
+        </div>
+
         <div className="flex min-h-0 flex-1 flex-col bg-[#101b19] text-[#e5eadc]">
           <div className="shrink-0 border-b border-[#506b5c] bg-[#172521]">
             <button
@@ -470,25 +507,6 @@ export default function StudyStationBridge() {
             </button>
             {controlsOpen && (
               <div className="space-y-3 border-t border-[#405148] p-3 sm:p-4">
-                <fieldset className="rounded border border-[#405148] p-3">
-                  <legend className="px-2 font-mono text-[10px] tracking-[0.2em] text-[#9bc5a8]">ACCESSIBILITY · STUDY BUILDING ONLY</legend>
-                  <div className="flex flex-wrap gap-3 text-xs text-[#dbe1d4]">
-                    <label className="flex min-h-10 items-center gap-2 rounded border border-[#405148] px-3">
-                      <input type="checkbox" checked={accessibility.largeText} onChange={(event) => updateAccessibility({ largeText: event.target.checked })} />
-                      Larger text
-                    </label>
-                    <label className="flex min-h-10 items-center gap-2 rounded border border-[#405148] px-3">
-                      <input type="checkbox" checked={accessibility.highContrast} onChange={(event) => updateAccessibility({ highContrast: event.target.checked })} />
-                      High contrast
-                    </label>
-                    <label className="flex min-h-10 items-center gap-2 rounded border border-[#405148] px-3">
-                      <input type="checkbox" checked={accessibility.timersOff} onChange={(event) => updateAccessibility({ timersOff: event.target.checked })} />
-                      Turn off practice timers
-                    </label>
-                  </div>
-                  <p className="mt-2 text-[10px] text-[#aeb7a7]">Settings are stored on this device. Exam practice is untimed.</p>
-                  {accessibilityError && <p role="alert" className="mt-2 text-xs text-amber-200">{accessibilityError}</p>}
-                </fieldset>
                 <div>
                   <p className="mb-2 font-mono text-[10px] tracking-[0.2em] text-[#9bc5a8]">STUDY STATIONS</p>
                   <div className="flex flex-wrap gap-2">
@@ -891,6 +909,14 @@ export default function StudyStationBridge() {
 
 function modeButton(active: boolean) {
   return `min-h-10 rounded border px-3 py-2 font-mono text-[11px] transition-colors ${
+    active
+      ? "border-[#c6b77c] bg-[#394238] text-[#f4e8bd]"
+      : "border-[#415148] bg-[#202b25] text-[#d3decf] hover:bg-[#2b3930]"
+  }`;
+}
+
+function accessibilityButton(active: boolean) {
+  return `flex min-h-10 items-center gap-2 rounded border px-3 py-2 font-mono text-[11px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f4e8bd] ${
     active
       ? "border-[#c6b77c] bg-[#394238] text-[#f4e8bd]"
       : "border-[#415148] bg-[#202b25] text-[#d3decf] hover:bg-[#2b3930]"

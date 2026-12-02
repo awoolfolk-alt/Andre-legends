@@ -79,10 +79,41 @@ const tracks: (Track | null)[] = [
     kind: "file",
     title: "Forest of Origins",
     artist: "The Legend of Andre",
-    // No MP3 needed: this track is synthesized live by src/music/forestTheme.ts
-    // (zero download, and it can never 404).
+    // Original melody synthesized live; no download or audio asset required.
     src: "synth:forest-of-origins",
     credit: "Original theme generated in code with the Web Audio API.",
+    license: "Original work, free to use (CC0)",
+  },
+  {
+    kind: "file",
+    title: "Firefly Waltz",
+    artist: "The Legend of Andre",
+    src: "synth:firefly-waltz",
+    credit: "Original melody generated in code with the Web Audio API.",
+    license: "Original work, free to use (CC0)",
+  },
+  {
+    kind: "file",
+    title: "Moonlit Roots",
+    artist: "The Legend of Andre",
+    src: "synth:moonlit-roots",
+    credit: "Original melody generated in code with the Web Audio API.",
+    license: "Original work, free to use (CC0)",
+  },
+  {
+    kind: "file",
+    title: "Quiet Canopy",
+    artist: "The Legend of Andre",
+    src: "synth:quiet-canopy",
+    credit: "Original slow melody generated in code with the Web Audio API.",
+    license: "Original work, free to use (CC0)",
+  },
+  {
+    kind: "file",
+    title: "Dawn's Rest",
+    artist: "The Legend of Andre",
+    src: "synth:dawns-rest",
+    credit: "Original slow melody generated in code with the Web Audio API.",
     license: "Original work, free to use (CC0)",
   },
 

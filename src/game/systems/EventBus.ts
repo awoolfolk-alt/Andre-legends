@@ -44,6 +44,8 @@ export const EVT = {
   // Room -> React: open a focused computer station; React -> room: return to the office.
   studyStationOpen: "study:stationOpen",
   studyStationClose: "study:stationClose",
+  cyberEncounterOpen: "cyber:encounterOpen",
+  cyberEncounterComplete: "cyber:encounterComplete",
   // HUD -> World: ESC pressed; the world pauses and the HUD shows the pause panel
   pause: "game:pause",
   // HUD -> World: "Save & Exit" was clicked in the pause menu

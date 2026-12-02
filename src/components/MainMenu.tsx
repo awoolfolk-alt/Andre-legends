@@ -7,6 +7,8 @@
 import { useEffect, useState } from "react";
 // useRouter = lets our code move the player to another page (like clicking a link).
 import { useRouter } from "next/navigation";
+import { PORTFOLIO_PROFILE } from "@/game/data/portfolioChapters";
+import { MENU_SEEN_KEY } from "@/game/menuGate";
 // Framer Motion = an animation library. Each import is explained where it is used below.
 import { AnimatePresence, motion, useMotionValue, useSpring, useTransform } from "framer-motion";
 // The browser-local save system: Continue reads it, New Adventure rewrites it.
@@ -74,6 +76,13 @@ export default function MainMenu() {
 
   // Re-read the local save and update the Continue button's label.
   const refreshExisting = () => setExisting(hasSave());
+
+  // START AT THE MENU: remember (for this browser tab) that the visitor
+  // saw the main menu. The game page checks this note and sends anyone who
+  // skipped the menu back here first.
+  useEffect(() => {
+    try { sessionStorage.setItem(MENU_SEEN_KEY, "1"); } catch { /* private mode: ignore */ }
+  }, []);
 
   useEffect(() => {
     refreshExisting();
@@ -374,13 +383,16 @@ export default function MainMenu() {
                   <p className="mb-3">Andre is a driven developer building his skills through i.c.stars while strengthening the leadership that will guide his next chapter.</p>
                   <p className="mb-3">As a Black professional in technology, his mission reaches past personal success: create opportunity, inspire future innovators, and leave a lasting impact.</p>
                   <p className="mb-3">His journey continues. His greatest achievements remain ahead.</p>
-                  {/* The same portfolio the Legend book opens in-game, as a plain page. */}
-                  <button
-                    onClick={() => router.push("/portfolio")}
-                    className="text-sm text-energy hover:underline"
+                  {/* Back to Andre's real portfolio site (awoolfolk-alt.github.io/awoolfolk).
+                      WHY a plain <a> and not router.push: the portfolio is a different
+                      website, and router.push only moves between pages of THIS app.
+                      "block mb-2" puts it on its own line so it doesn't run into Close. */}
+                  <a
+                    href={PORTFOLIO_PROFILE.site}
+                    className="mb-2 block text-sm text-energy hover:underline"
                   >
-                    📖 Open Andre's portfolio →
-                  </button>
+                    📖 Back to Andre&apos;s portfolio →
+                  </a>
                 </>
               )}
               {/* Future Kingdom: locked for now. It shares Andre's end goal, bringing */}

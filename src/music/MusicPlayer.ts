@@ -137,11 +137,10 @@ class MusicPlayer {
     }
 
     // Synthesized tracks (src starts with "synth:") are generated in the
-    // browser — no file to load, no autoplay promise to reject. A jukebox
-    // button press IS a user gesture, so Web Audio is allowed here.
+    // browser, so there's no audio file to load.
     if (track.src.startsWith("synth:")) {
       this.player.pause();
-      startForestTheme();
+      startForestTheme(track.src.slice("synth:".length));
       setForestThemeVolume(this.state.volume);
       this.update({ playing: true, needsClick: false });
       return;

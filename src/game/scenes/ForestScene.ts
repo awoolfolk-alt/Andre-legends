@@ -34,6 +34,15 @@ import type { RoomData } from "./RoomScene";
 // Synthesized sound effects (see audio/Sfx.ts)
 import { sfx } from "../audio/Sfx";
 import { STUDY_BUILDINGS } from "../data/securityPlus";
+import {
+  advanceEncounterSchedule,
+  completeEncounterSchedule,
+  createEncounterSchedule,
+  isEncounterReady,
+  isEncounterSchedule,
+  pickCyberEncounter,
+  type EncounterSchedule,
+} from "../data/content/encounters";
 
 // ─────────────────────────────────────────────────────────────
 // CHAPTER 1: THE FOREST OF ORIGINS
@@ -157,6 +166,9 @@ export class ForestScene extends Phaser.Scene {
   private gateBars!: Phaser.GameObjects.Rectangle;
   private gateOpen = false;
   private dead = false;
+  private encounterSchedule!: EncounterSchedule;
+  private encounterWalkSavedAt = 0;
+  private lastEncounterPosition = { x: 0, y: 0 };
 
   // ── SAVE STATE ──
   // The hero's chosen name (jv-marc greets them with it)
@@ -199,6 +211,9 @@ export class ForestScene extends Phaser.Scene {
     // stands back up exactly where they were. Otherwise, the spawn point.
     const startPos = save.pos?.scene === "Forest" ? save.pos : SPAWN;
     this.player = new Player(this, startPos.x, startPos.y);
+    this.lastEncounterPosition = { x: this.player.x, y: this.player.y };
+    this.encounterSchedule = this.readEncounterSchedule();
+    this.encounterWalkSavedAt = this.encounterSchedule.distanceSinceEncounter;
     this.remotePlayers = new RemotePlayers(this);
     this.nextHealthRegenAt = this.time.now + 5000;
     this.input2 = new CombatInput(this);
@@ -274,6 +289,11 @@ export class ForestScene extends Phaser.Scene {
     };
     EventBus.on(EVT.pause, onPause);
     EventBus.on(EVT.pauseQuit, onQuit);
+    const onCyberEncounterComplete = () => {
+      this.scene.resume();
+      this.input2.context = "gameplay";
+    };
+    EventBus.on(EVT.cyberEncounterComplete, onCyberEncounterComplete);
     const startBossIn2d = (request: { id: BossConfig["id"] }) => {
       const boss = this.activeBoss;
       if (!boss || boss.cfg.id !== request.id) return;
@@ -300,6 +320,7 @@ export class ForestScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       EventBus.off(EVT.pause, onPause);
       EventBus.off(EVT.pauseQuit, onQuit);
+      EventBus.off(EVT.cyberEncounterComplete, onCyberEncounterComplete);
       EventBus.off(EVT.boss3dCancel, startBossIn2d);
       EventBus.off(EVT.boss3dComplete, finishBossIn3d);
       this.presence.leave(); // walk out of the shared town square
@@ -754,6 +775,7 @@ export class ForestScene extends Phaser.Scene {
     this.collectResurrectionOrbs();
     this.movement.update(time);
     this.player.updateVisuals(time);
+    if (this.updateCyberEncounter()) return;
 
     // Cursor parallax: world shifts slightly toward the mouse
     const p = this.input.activePointer;
@@ -792,6 +814,60 @@ export class ForestScene extends Phaser.Scene {
     }
 
     this.updatePresence();
+  }
+
+  private readEncounterSchedule(): EncounterSchedule {
+    try {
+      const raw = localStorage.getItem("legend-cyber-encounter-schedule-v1");
+      if (!raw) return createEncounterSchedule(Date.now());
+      const parsed: unknown = JSON.parse(raw);
+      if (!isEncounterSchedule(parsed)) {
+        throw new Error("The saved random encounter schedule has an unexpected format.");
+      }
+      return parsed;
+    } catch (error) {
+      console.error("Could not load the random cyber encounter schedule.", error);
+      EventBus.emit(EVT.toast, "Random encounter timing started fresh because its local save could not be read.");
+      return createEncounterSchedule(Date.now());
+    }
+  }
+
+  private saveEncounterSchedule() {
+    try {
+      localStorage.setItem("legend-cyber-encounter-schedule-v1", JSON.stringify(this.encounterSchedule));
+    } catch (error) {
+      console.error("Could not save the random cyber encounter schedule.", error);
+      EventBus.emit(EVT.toast, "Random encounter progress could not be saved in this browser.");
+    }
+  }
+
+  private updateCyberEncounter(): boolean {
+    const x = this.player.x;
+    const y = this.player.y;
+    const walked = Math.hypot(x - this.lastEncounterPosition.x, y - this.lastEncounterPosition.y);
+    this.lastEncounterPosition = { x, y };
+
+    if (this.input2.context !== "gameplay" || walked <= 0 || (this.player.sprite.body?.velocity.length() ?? 0) <= 10) {
+      return false;
+    }
+
+    this.encounterSchedule = advanceEncounterSchedule(this.encounterSchedule, walked);
+    if (this.encounterSchedule.distanceSinceEncounter - this.encounterWalkSavedAt >= 100) {
+      this.encounterWalkSavedAt = this.encounterSchedule.distanceSinceEncounter;
+      this.saveEncounterSchedule();
+    }
+    const now = Date.now();
+    if (!isEncounterReady(this.encounterSchedule, now)) return false;
+
+    const encounter = pickCyberEncounter();
+    this.encounterSchedule = completeEncounterSchedule(this.encounterSchedule, now);
+    this.encounterWalkSavedAt = 0;
+    this.saveEncounterSchedule();
+    this.input2.context = "locked";
+    this.player.sprite.setVelocity(0, 0);
+    this.scene.pause();
+    EventBus.emit(EVT.cyberEncounterOpen, encounter);
+    return true;
   }
 
   private targets(): Damageable[] {

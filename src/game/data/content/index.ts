@@ -66,6 +66,17 @@ export {
 export type { ReviewState, ReviewStore } from "./review";
 export { interactionForFormat, scoreQuizResponse } from "./quiz";
 export { buildExamDeck } from "./exam";
+export {
+  advanceEncounterSchedule,
+  completeEncounterSchedule,
+  createEncounterSchedule,
+  ENCOUNTER_COOLDOWN_MS,
+  isEncounterReady,
+  isEncounterSchedule,
+  pickCyberEncounter,
+  randomDistanceTarget,
+} from "./encounters";
+export type { CyberEncounter, EncounterChoice, EncounterSchedule } from "./encounters";
 export type { QuizResponse, QuizResult } from "./quiz";
 export { createTerminalSession, executeTerminalCommand, tokenize } from "./terminal";
 export type { TerminalResult, TerminalSession, VirtualNode } from "./terminal";

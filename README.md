@@ -47,8 +47,16 @@ CSF functions, a report checklist/model comparison, and lessons learned.
 Reports and lessons are saved in the browser's local storage or exported as
 Markdown; they are not uploaded. The quiz also includes a 90-question untimed
 practice exam with a score report by district and objective. Study-terminal
-accessibility settings provide larger text, high contrast, and a practice-timer
-toggle; preferences stay in this browser and do not affect the rest of the game.
+accessibility buttons for larger text, high contrast, and practice timers remain
+visible while studying; preferences stay in this browser and do not affect the
+rest of the game.
+While walking in the Forest, fictional phishing emails, malware-response
+mini-games, and threat-taxonomy challenges can appear at random. Each encounter requires both 90 seconds of
+real elapsed time and a randomly selected 520–900 pixels of walking since the
+last encounter. The world scene pauses, including zombies and a live 2D boss,
+until the player reviews a choice and continues. The cooldown and walking
+progress are stored locally; elapsed time uses the device clock because the
+game has no authoritative gameplay server.
 
 Run the automated checks with:
 
@@ -56,6 +64,12 @@ Run the automated checks with:
 npm test
 npm run typecheck
 ```
+
+The jukebox includes five original, selectable Forest of Origins melodies,
+including two slower, gentler tunes. Their square-wave leads, triangle bass,
+and broken-chord backing are inspired by classic handheld-game sound, without
+reusing melodies from existing games. Each loops while selected and follows the
+jukebox play/pause and volume controls.
 
 ## Deploy to GitHub Pages
 
