@@ -1,5 +1,5 @@
 import * as Phaser from "phaser";
-import { loadSave } from "../save";
+import { loadPositionCheckpoint, loadSave, peekPositionRecoveryChoice } from "../save";
 import { phaserPainter } from "../painter";
 import {
   DEFAULT_HERO,
@@ -58,7 +58,8 @@ export class BootScene extends Phaser.Scene {
     this.makeGrass();
     // Continue drops the hero into the scene their checkpoint names
     // (a kingdom save resumes in the kingdom); new games start in the forest.
-    const checkpoint = loadSave()?.pos;
+    const recoveryChoice = peekPositionRecoveryChoice();
+    const checkpoint = recoveryChoice === "safe-zone" ? null : loadPositionCheckpoint() ?? loadSave()?.pos;
     this.scene.start(checkpoint?.scene === "Kingdom" ? "Kingdom" : "Forest");
     this.scene.launch("UI"); // HUD runs on top, in parallel
   }

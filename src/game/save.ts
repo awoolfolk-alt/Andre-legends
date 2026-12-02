@@ -22,6 +22,7 @@
 
 import type { Power } from "./entities/Player";
 import type { HeroConfig } from "./data/hero";
+import type { CompanionId } from "./data/companions";
 
 // Everything we remember between visits.
 export interface SaveData {
@@ -34,6 +35,8 @@ export interface SaveData {
   memoriesRead: string[]; // ids of memory stones already read
   questsDone: string[]; // ids of quests already completed
   savedAt: number; // Date.now() when last saved
+  storyFlags?: string[];
+  recruited?: CompanionId[];
   // The hero's look, chosen on the /create page. Optional on purpose:
   // saves written before customization existed simply don't have it,
   // and the game falls back to Andre's original appearance for them.
@@ -43,12 +46,33 @@ export interface SaveData {
   pos?: { scene: string; x: number; y: number };
 }
 
+export interface PositionCheckpoint {
+  scene: "Forest" | "Kingdom";
+  x: number;
+  y: number;
+  savedAt: number;
+  allies?: CompanionId[];
+  boss?: {
+    id: "empire" | "nike" | "self";
+    hp: number;
+    x: number;
+    y: number;
+    arenaStyle: "lava" | "forest" | "castle";
+    bounds: { left: number; right: number; top: number; bottom: number };
+  };
+}
+
+export type PositionRecoveryChoice = "resume" | "safe-zone";
+
 export type SlotId = 1 | 2;
 
 // Old single-save key (kept ONLY so we can migrate it into Slot 1).
 const LEGACY_KEY = "andre-legend-save-v1";
 const SLOT_KEY = (n: SlotId) => `andre-legend-save-v2-slot-${n}`;
 const ACTIVE_KEY = "andre-legend-save-v2-active";
+const POSITION_KEY = (n: SlotId) => `andre-legend-position-v1-slot-${n}`;
+const POSITION_RECOVERY_KEY = "andre-legend-position-recovery";
+let pendingPositionRecoveryChoice: PositionRecoveryChoice | null = null;
 // A one-shot "note" the menu leaves for the game page:
 // "new" = start fresh; missing = continue from the save if one exists.
 const MODE_KEY = "andre-legend-mode";
@@ -155,6 +179,96 @@ export function loadSave(): SaveData | null {
 export function writeSave(data: SaveData) {
   migrateLegacy();
   writeSlot(getActiveSlot(), data);
+}
+
+export function loadPositionCheckpoint(): PositionCheckpoint | null {
+  try {
+    const raw = localStorage.getItem(POSITION_KEY(getActiveSlot()));
+    if (!raw) return null;
+    const checkpoint = JSON.parse(raw) as Partial<PositionCheckpoint>;
+    if (
+      (checkpoint.scene !== "Forest" && checkpoint.scene !== "Kingdom") ||
+      typeof checkpoint.x !== "number" || !Number.isFinite(checkpoint.x) ||
+      typeof checkpoint.y !== "number" || !Number.isFinite(checkpoint.y) ||
+      typeof checkpoint.savedAt !== "number" || !Number.isFinite(checkpoint.savedAt)
+    ) return null;
+    const boss = checkpoint.boss;
+    const allies = Array.isArray(checkpoint.allies)
+      ? checkpoint.allies.filter(isCompanionId)
+      : undefined;
+    const bounds = boss?.bounds;
+    const validBounds = bounds &&
+      Number.isFinite(bounds.left) && Number.isFinite(bounds.right) &&
+      Number.isFinite(bounds.top) && Number.isFinite(bounds.bottom);
+    const validBoss = boss &&
+      (boss.id === "empire" || boss.id === "nike" || boss.id === "self") &&
+      typeof boss.hp === "number" && Number.isFinite(boss.hp) && boss.hp > 0 &&
+      typeof boss.x === "number" && Number.isFinite(boss.x) &&
+      typeof boss.y === "number" && Number.isFinite(boss.y) &&
+      (boss.arenaStyle === "lava" || boss.arenaStyle === "forest" || boss.arenaStyle === "castle") &&
+      validBounds;
+    return {
+      scene: checkpoint.scene,
+      x: checkpoint.x,
+      y: checkpoint.y,
+      savedAt: checkpoint.savedAt,
+      ...(allies ? { allies } : {}),
+      ...(validBoss && boss ? { boss } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writePositionCheckpoint(
+  position: Pick<PositionCheckpoint, "scene" | "x" | "y"> & {
+    allies?: CompanionId[];
+    boss?: PositionCheckpoint["boss"];
+  },
+) {
+  if (!Number.isFinite(position.x) || !Number.isFinite(position.y)) return;
+  try {
+    const checkpoint: PositionCheckpoint = { ...position, savedAt: Date.now() };
+    localStorage.setItem(POSITION_KEY(getActiveSlot()), JSON.stringify(checkpoint));
+  } catch { /* the game keeps running if browser storage is unavailable */ }
+}
+
+function isCompanionId(value: unknown): value is CompanionId {
+  return value === "wizard" || value === "shield" || value === "gunslinger" || value === "thief";
+}
+
+export function clearPositionCheckpoint() {
+  try {
+    localStorage.removeItem(POSITION_KEY(getActiveSlot()));
+  } catch { /* ignore */ }
+}
+
+export function setPositionRecoveryChoice(choice: PositionRecoveryChoice) {
+  pendingPositionRecoveryChoice = choice;
+  try {
+    sessionStorage.setItem(POSITION_RECOVERY_KEY, choice);
+  } catch { /* the in-memory choice still works for this page load */ }
+}
+
+export function clearPositionRecoveryChoice() {
+  pendingPositionRecoveryChoice = null;
+  try {
+    sessionStorage.removeItem(POSITION_RECOVERY_KEY);
+  } catch { /* ignore */ }
+}
+
+export function peekPositionRecoveryChoice(): PositionRecoveryChoice | null {
+  try {
+    const choice = sessionStorage.getItem(POSITION_RECOVERY_KEY);
+    if (choice === "resume" || choice === "safe-zone") return choice;
+  } catch { /* use the in-memory choice below */ }
+  return pendingPositionRecoveryChoice;
+}
+
+export function takePositionRecoveryChoice(): PositionRecoveryChoice | null {
+  const choice = peekPositionRecoveryChoice();
+  clearPositionRecoveryChoice();
+  return choice;
 }
 
 /** Erase the ACTIVE slot. */

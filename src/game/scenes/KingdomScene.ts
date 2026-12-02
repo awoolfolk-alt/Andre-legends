@@ -12,7 +12,16 @@ import { QuestLog } from "../systems/Quests";
 import { STORY, DialogueLine } from "../data/story";
 import { ABILITIES, PLAYER_BASE, xpToNext } from "../data/combatData";
 import { ScreenFX, addGlow } from "../effects/ScreenFX";
-import { freshSave, loadSave, writeSave, SaveData } from "../save";
+import {
+  clearPositionCheckpoint,
+  freshSave,
+  loadPositionCheckpoint,
+  loadSave,
+  takePositionRecoveryChoice,
+  writePositionCheckpoint,
+  writeSave,
+  SaveData,
+} from "../save";
 import type { HudState } from "./UIScene";
 
 // ─────────────────────────────────────────────────────────────
@@ -46,9 +55,12 @@ export class KingdomScene extends Phaser.Scene {
   private heroName = "Traveler";
   private quests = new QuestLog();
   private unlockedLegacy = false;
+  private storyFlags = new Set<string>();
+  private resumedFromCheckpoint = false;
   private resumeContext: "gameplay" | "dialogue" | "locked" = "gameplay";
   // True once we've announced ourselves to the HUD (worldReady + quest tracker)
   private announced = false;
+  private positionCheckpointElapsed = 0;
 
   constructor() { super("Kingdom"); }
 
@@ -57,13 +69,20 @@ export class KingdomScene extends Phaser.Scene {
     this.heroName = save.name || "Traveler";
     this.quests = new QuestLog(save.questsDone);
     this.unlockedLegacy = save.unlocked.includes("legacy");
+    this.storyFlags = new Set(save.storyFlags ?? []);
 
     this.physics.world.setBounds(0, 0, WORLD.w, WORLD.h);
     this.buildWorld();
 
     // CHECKPOINT: resume exactly where the hero last saved in this scene.
-    const startPos = save.pos?.scene === "Kingdom" ? save.pos : SPAWN;
+    const recoveryChoice = takePositionRecoveryChoice();
+    this.resumedFromCheckpoint = recoveryChoice === "resume";
+    const positionCheckpoint = recoveryChoice === "safe-zone" ? null : loadPositionCheckpoint();
+    if (recoveryChoice === "safe-zone") clearPositionCheckpoint();
+    const savedPosition = positionCheckpoint ?? (recoveryChoice === "safe-zone" ? null : save.pos);
+    const startPos = savedPosition?.scene === "Kingdom" ? savedPosition : SPAWN;
     this.player = new Player(this, startPos.x, startPos.y);
+    this.savePositionCheckpoint();
     this.input2 = new CombatInput(this);
     this.combat = new CombatSystem(this, this.player, this.input2, () => this.targets());
     this.movement = new MovementSystem(this, this.player, this.input2, this.combat);
@@ -89,9 +108,16 @@ export class KingdomScene extends Phaser.Scene {
     EventBus.emit(EVT.bossBar, null);
     this.quests.push();
 
-    // First visit: jv-marc's voice on the wind points the way to the monument
+    // First visit: Marc's voice on the wind points the way to the monument
     if (!this.unlockedLegacy) {
-      this.time.delayedCall(1000, () => this.talk(STORY.kingdom.arrival));
+      if (this.resumedFromCheckpoint) {
+        this.storyFlags.add("kingdom-arrival");
+        this.save();
+      } else if (!this.storyFlags.has("kingdom-arrival")) {
+        this.storyFlags.add("kingdom-arrival");
+        this.save();
+        this.time.delayedCall(1000, () => this.talk(STORY.kingdom.arrival));
+      }
     }
 
     // Pause + save-on-exit wiring (same pattern as the forest)
@@ -109,13 +135,21 @@ export class KingdomScene extends Phaser.Scene {
       this.save();
       window.location.href = "../";
     };
+    const onPageHide = () => this.savePositionCheckpoint();
+    window.addEventListener("pagehide", onPageHide);
     EventBus.on(EVT.pause, onPause);
     EventBus.on(EVT.pauseQuit, onQuit);
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    let disposed = false;
+    const cleanup = () => {
+      if (disposed) return;
+      disposed = true;
       EventBus.off(EVT.pause, onPause);
       EventBus.off(EVT.pauseQuit, onQuit);
+      window.removeEventListener("pagehide", onPageHide);
       this.save();
-    });
+    };
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
+    this.events.once(Phaser.Scenes.Events.DESTROY, cleanup);
   }
 
   // Write progress to the browser save (same file the forest writes).
@@ -132,13 +166,24 @@ export class KingdomScene extends Phaser.Scene {
       memoriesRead: prev?.memoriesRead ?? [],
       questsDone: this.quests.completedIds,
       savedAt: Date.now(),
+      storyFlags: [...new Set([...(prev?.storyFlags ?? []), ...this.storyFlags])],
+      recruited: prev?.recruited ?? [],
       // The checkpoint: this scene, this exact spot.
       pos: { scene: "Kingdom", x: Math.round(this.player.x), y: Math.round(this.player.y) },
       // Carry the hero's look forward so it survives every save.
       ...(prev?.hero ? { hero: prev.hero } : {}),
     };
     writeSave(data);
+    this.savePositionCheckpoint();
     EventBus.emit(EVT.saved);
+  }
+
+  private savePositionCheckpoint() {
+    writePositionCheckpoint({
+      scene: "Kingdom",
+      x: Math.round(this.player.x),
+      y: Math.round(this.player.y),
+    });
   }
 
   // ── WORLD ────────────────────────────────────────────────────
@@ -246,6 +291,11 @@ export class KingdomScene extends Phaser.Scene {
     }
     this.movement.update(time);
     this.player.updateVisuals(time);
+    this.positionCheckpointElapsed += delta;
+    if (this.positionCheckpointElapsed >= 1000) {
+      this.positionCheckpointElapsed %= 1000;
+      this.savePositionCheckpoint();
+    }
 
     // Same gentle cursor parallax as the forest
     const p = this.input.activePointer;
@@ -268,10 +318,16 @@ export class KingdomScene extends Phaser.Scene {
   private talk(lines: readonly DialogueLine[], onDone?: () => void) {
     this.input2.context = "dialogue";
     this.player.sprite.setVelocity(0, 0);
-    EventBus.once(EVT.dialogueClosed, () => {
+    const onDialogueClosed = () => {
+      this.events.off(Phaser.Scenes.Events.SHUTDOWN, removePendingDialogue);
+      this.events.off(Phaser.Scenes.Events.DESTROY, removePendingDialogue);
       this.input2.context = "gameplay";
       onDone?.();
-    });
+    };
+    const removePendingDialogue = () => EventBus.off(EVT.dialogueClosed, onDialogueClosed);
+    EventBus.once(EVT.dialogueClosed, onDialogueClosed);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, removePendingDialogue);
+    this.events.once(Phaser.Scenes.Events.DESTROY, removePendingDialogue);
     EventBus.emit(EVT.dialogueOpen, lines);
   }
 

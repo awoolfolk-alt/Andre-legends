@@ -206,8 +206,10 @@ export class UIScene extends Phaser.Scene {
     EventBus.on(EVT.quest, onQuest);
     EventBus.on(EVT.saved, onSaved);
     EventBus.on(EVT.worldReady, onWorld);
-    // Always unsubscribe when the scene shuts down, or old listeners pile up
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    let disposed = false;
+    const cleanup = () => {
+      if (disposed) return;
+      disposed = true;
       EventBus.off(EVT.dialogueOpen, onOpen);
       EventBus.off(EVT.dialogueAdvance, onAdvance);
       EventBus.off(EVT.hud, onHud);
@@ -216,7 +218,9 @@ export class UIScene extends Phaser.Scene {
       EventBus.off(EVT.quest, onQuest);
       EventBus.off(EVT.saved, onSaved);
       EventBus.off(EVT.worldReady, onWorld);
-    });
+    };
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
+    this.events.once(Phaser.Scenes.Events.DESTROY, cleanup);
   }
 
   // ── PAUSE MENU ───────────────────────────────────────────────
@@ -255,6 +259,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   private togglePause() {
+    if (!this.pausePanel || this.pausePanel.scene !== this) return;
     // Never pause over the top of nothing: only when a world is running
     if (!this.scene.isActive(this.worldKey) && !this.paused) return;
     this.paused = !this.paused;
@@ -279,6 +284,7 @@ export class UIScene extends Phaser.Scene {
 
   // ── QUEST TRACKER ────────────────────────────────────────────
   private showQuest(q: QuestState) {
+    if (this.questTitle.scene !== this) return;
     this.questTitle.setText(q.title);
     this.questHint.setText(q.hint);
     this.questCount.setText(`${q.done} / ${q.total} quests`);
@@ -286,6 +292,7 @@ export class UIScene extends Phaser.Scene {
 
   // ── "Saved ✓" FLASH ──────────────────────────────────────────
   private flashSaved() {
+    if (this.savedText.scene !== this) return;
     this.tweens.killTweensOf(this.savedText);
     this.savedText.setAlpha(1);
     this.tweens.add({ targets: this.savedText, alpha: 0, delay: 1200, duration: 600 });
@@ -294,6 +301,8 @@ export class UIScene extends Phaser.Scene {
   // Redraws the whole HUD from the latest numbers. Called many times a second,
   // but every part first checks "did this actually change?" and skips if not.
   private drawHud(s: HudState) {
+    if (!this.bars || this.bars.scene !== this) return;
+
     // ── BARS (health, XP, boss): redrawn only when a value changed ──
     const barsSig = [s.hp, s.maxHp, s.xp, s.xpNext, s.auraActive, this.boss?.hp, this.boss?.max, this.boss?.name].join("|");
     if (barsSig !== this.lastBarsSig) {
@@ -403,6 +412,7 @@ export class UIScene extends Phaser.Scene {
 
   // Show a pop-up message, then fade it out.
   private toast(msg: string) {
+    if (this.toastText.scene !== this) return;
     this.toastText.setText(msg);
     this.tweens.killTweensOf(this.toastText);
     this.toastText.setAlpha(1);

@@ -3,40 +3,45 @@ import {
   advanceEncounterSchedule,
   completeEncounterSchedule,
   createEncounterSchedule,
-  ENCOUNTER_COOLDOWN_MS,
+  ENCOUNTER_INTERVALS_MS,
   isEncounterReady,
   isEncounterSchedule,
   pickCyberEncounter,
-  randomDistanceTarget,
+  startEncounterSchedule,
 } from "./encounters";
 
 describe("random cyber awareness encounters", () => {
-  it("requires both elapsed wall-clock time and real walking distance", () => {
-    const schedule = createEncounterSchedule(10_000, () => 0);
-    const walked = advanceEncounterSchedule(schedule, schedule.distanceTarget);
-    expect(isEncounterReady(walked, 10_000 + ENCOUNTER_COOLDOWN_MS - 1)).toBe(false);
-    expect(isEncounterReady(walked, 10_000 + ENCOUNTER_COOLDOWN_MS)).toBe(true);
+  it("fires after 20 seconds, then 40 seconds, then repeats after a 45-second gap", () => {
+    let schedule = startEncounterSchedule(createEncounterSchedule());
+    expect(ENCOUNTER_INTERVALS_MS).toEqual([20_000, 40_000, 45_000]);
 
-    const timePassed = advanceEncounterSchedule(schedule, schedule.distanceTarget - 1);
-    expect(isEncounterReady(timePassed, 10_000 + ENCOUNTER_COOLDOWN_MS * 2)).toBe(false);
+    schedule = advanceEncounterSchedule(schedule, 19_999);
+    expect(isEncounterReady(schedule)).toBe(false);
+    schedule = advanceEncounterSchedule(schedule, 1);
+    expect(isEncounterReady(schedule)).toBe(true);
+
+    schedule = completeEncounterSchedule(schedule);
+    schedule = advanceEncounterSchedule(schedule, 39_999);
+    expect(isEncounterReady(schedule)).toBe(false);
+    schedule = advanceEncounterSchedule(schedule, 1);
+    expect(isEncounterReady(schedule)).toBe(true);
+
+    schedule = completeEncounterSchedule(schedule);
+    schedule = advanceEncounterSchedule(schedule, 45_000);
+    expect(isEncounterReady(schedule)).toBe(true);
+    schedule = completeEncounterSchedule(schedule);
+    expect(schedule).toEqual({ started: true, intervalIndex: 0, elapsedMs: 0 });
+    expect(isEncounterReady(schedule)).toBe(false);
   });
 
-  it("ignores negative distance, chooses a randomized walking threshold, and validates persistence data", () => {
-    expect(advanceEncounterSchedule(createEncounterSchedule(100, () => 0.5), -20).distanceSinceEncounter).toBe(0);
-    expect(randomDistanceTarget(() => 0)).toBe(520);
-    expect(randomDistanceTarget(() => 0.99)).toBeLessThanOrEqual(900);
-    expect(isEncounterSchedule(createEncounterSchedule(100, () => 0))).toBe(true);
-    expect(isEncounterSchedule({ lastEncounterAt: "later", distanceSinceEncounter: 0, distanceTarget: 520 })).toBe(false);
-  });
+  it("does not count time before the schedule starts and validates persisted state", () => {
+    const idle = advanceEncounterSchedule(createEncounterSchedule(), 30_000);
+    expect(idle).toEqual({ started: false, intervalIndex: 0, elapsedMs: 0 });
 
-  it("resets the full cooldown and distance requirement after an encounter", () => {
-    const next = completeEncounterSchedule(
-      { lastEncounterAt: 0, distanceSinceEncounter: 1000, distanceTarget: 520 },
-      90_000,
-      () => 0,
-    );
-    expect(next).toEqual({ lastEncounterAt: 90_000, distanceSinceEncounter: 0, distanceTarget: 520 });
-    expect(isEncounterReady(next, 180_000)).toBe(false);
+    const started = advanceEncounterSchedule(startEncounterSchedule(idle), -20);
+    expect(started.elapsedMs).toBe(0);
+    expect(isEncounterSchedule(started)).toBe(true);
+    expect(isEncounterSchedule({ started: true, intervalIndex: 3, elapsedMs: 0 })).toBe(false);
   });
 
   it("randomly offers fictional phishing-email and malware response mini-games", () => {

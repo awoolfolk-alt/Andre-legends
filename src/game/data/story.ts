@@ -2,7 +2,7 @@
 // STORY DATA
 // Every word the player reads lives here, NOT inside the scenes.
 // WHY: when your story grows, you edit one file instead of hunting
-// through game code. Scenes only ask for jv-marc's lines.
+// through game code. Scenes only ask for Marc's lines.
 // Source: Andre's Master Resume / Experience Inventory → Story Bank.
 // ─────────────────────────────────────────────────────────────
 
@@ -15,9 +15,9 @@ export interface DialogueLine {
 
 // say() is a small helper so we don't have to type the speaker name on every
 // line. "...texts" collects ANY number of strings into an array:
-//   say("jv-marc", "Hi.", "Welcome.")
+//   say("Marc", "Hi.", "Welcome.")
 // becomes
-//   [{ speaker: "jv-marc", text: "Hi." }, { speaker: "jv-marc", text: "Welcome." }]
+//   [{ speaker: "Marc", text: "Hi." }, { speaker: "Marc", text: "Welcome." }]
 const say = (speaker: string, ...texts: string[]): DialogueLine[] =>
   texts.map((text) => ({ speaker, text }));
 
@@ -25,9 +25,9 @@ const say = (speaker: string, ...texts: string[]): DialogueLine[] =>
 // name. To change what a character says, edit the text here. No game code
 // needs to change.
 export const STORY = {
-  // The first thing jv-marc says. It also teaches the controls.
+  // The first thing Marc says. It also teaches the controls.
   elderIntro: say(
-    "jv-marc",
+    "Marc",
     "Welcome, Traveler.",
     "You now walk the path of Andre Woolfolk.",
     "Three vampire lords guard this gothic forest: Empire, Nike, and the shadow of Andre himself.",
@@ -35,9 +35,9 @@ export const STORY = {
     "N strikes quickly. M swings heavy. SHIFT dashes. Practice on the Doubt Totems first.",
   ),
 
-  // What jv-marc says once all three lords are beaten.
+  // What Marc says once all three lords are beaten.
   elderAfterBosses: say(
-    "jv-marc",
+    "Marc",
     "You have faced every lesson and chosen how to carry them forward.",
     "The gate to the east is open. The Future Kingdom is waiting.",
     "Remember why he walks this road: not only to rise, but to come back and lift the South Side with him.",
@@ -45,7 +45,7 @@ export const STORY = {
 
   // Shown when the gate opens after three hard attempts at one boss.
   futureGateAssisted: say(
-    "jv-marc",
+    "Marc",
     "Three times you stood against this challenge. Asking for another path is a strength, not a failure.",
     "The Future Kingdom gate is open. You may read Andre's portfolio now, or stay and keep exploring and fighting.",
   ),
@@ -86,13 +86,14 @@ export const STORY = {
   },
 
   // Bosses transform lessons in Andre's Story Bank into original monsters.
-  //   intro  = what the boss and jv-marc say before the fight
+  //   intro  = what the boss and Marc say before the fight
   //   lesson = what the player learns after winning
   bosses: {
     // THE EMPIRE REVENANT = Empire Cooler. Lesson: not knowing is not failing.
     empire: {
+      battleCry: say("The Empire Revenant", "The furnace is lit. Show me what you learned."),
       // The "..." spread operator unpacks two say() arrays into ONE list,
-      // so the boss speaks first and then jv-marc explains.
+      // so the boss speaks first and then Marc explains.
       intro: [
         ...say(
           "The Empire Revenant",
@@ -100,7 +101,7 @@ export const STORY = {
           "No map. No mentor. Solve it alone—or be buried in the gears.",
         ),
         ...say(
-          "jv-marc",
+          "Marc",
           "At Empire Cooler, Andre was promoted from delivery driver to Preventive Maintenance Technician.",
           "He was sent into the field with less training than usual. He studied blueprints, asked experienced peers, and requested more support. Watch for the curse marks.",
         ),
@@ -114,6 +115,7 @@ export const STORY = {
     },
     // THE NIKE NIGHTSTALKER = Nike. Lesson: set boundaries.
     nike: {
+      battleCry: say("The Nike Nightstalker", "You made it through every door. Now choose what you carry."),
       intro: [
         ...say(
           "The Nike Nightstalker",
@@ -121,7 +123,7 @@ export const STORY = {
           "Say yes to every task, every rescue, every demand... until nothing is left.",
         ),
         ...say(
-          "jv-marc",
+          "Marc",
           "At Nike, Andre owned his department and kept stepping in for a teammate who wasn't delivering.",
           "He gave more and more until he felt overwhelmed. Dodge the Nightstalker's burden marks and protect your boundaries.",
         ),
@@ -135,6 +137,7 @@ export const STORY = {
     },
     // THE SHADOW OF ANDRE = self-doubt. Lesson: you are more than your doubts.
     self: {
+      battleCry: say("The Shadow of Andre", "You chased me into my own castle. No more running."),
       intro: [
         ...say(
           "The Shadow of Andre",
@@ -142,7 +145,7 @@ export const STORY = {
           "I have learned every trick your allies know. Can you face the parts of yourself you fear?",
         ),
         ...say(
-          "jv-marc",
+          "Marc",
           "This last fight is about seeing the whole journey: asking questions, setting boundaries, and believing you can keep learning.",
           "Your allies' powers can help. You do not have to face the shadow alone.",
         ),
@@ -216,9 +219,9 @@ export const STORY = {
       "To show every kid on those blocks that their world is bigger than its walls.",
       "THE LEGEND CONTINUES. The Internship Kingdom rises in the next chapter...",
     ),
-    // jv-marc's voice, carried on the wind, when the hero first arrives.
+    // Marc's voice, carried on the wind, when the hero first arrives.
     arrival: say(
-      "jv-marc (on the wind)",
+      "Marc (on the wind)",
       "So. The forest's lessons took root after all.",
       "Walk to the monument at the heart of the kingdom. Someone is waiting to meet you.",
     ),

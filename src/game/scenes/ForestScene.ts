@@ -28,7 +28,17 @@ import { slashArc } from "../effects/SlashFX";
 import { SafeTownPresence } from "../net/presence";
 import { RemotePlayers } from "../entities/RemotePlayers";
 // The browser-local save: name, level, powers, bosses beaten, quests done
-import { SaveData, freshSave, loadSave, writeSave } from "../save";
+import {
+  SaveData,
+  PositionCheckpoint,
+  clearPositionCheckpoint,
+  freshSave,
+  loadPositionCheckpoint,
+  loadSave,
+  takePositionRecoveryChoice,
+  writePositionCheckpoint,
+  writeSave,
+} from "../save";
 import type { HudState } from "./UIScene";
 import type { RoomData } from "./RoomScene";
 // Synthesized sound effects (see audio/Sfx.ts)
@@ -41,6 +51,7 @@ import {
   isEncounterReady,
   isEncounterSchedule,
   pickCyberEncounter,
+  startEncounterSchedule,
   type EncounterSchedule,
 } from "../data/content/encounters";
 
@@ -51,7 +62,7 @@ import {
 // Notice how little game LOGIC lives here. It's mostly wiring.
 //
 // Map of the forest:
-//   Safe Town (west) - spawn, jv-marc, the Legend book, buildings,
+//   Safe Town (west) - spawn, Marc, the Legend book, buildings,
 //     the Wayfinder mentor and 2 Doubt Totems (practice dummies)
 //   The wilds - 4 memory stones, 2 vision stones, 4 ally companions,
 //     and waves of zombies under the blood moon
@@ -153,31 +164,44 @@ export class ForestScene extends Phaser.Scene {
   private zombieWaveTimer?: Phaser.Time.TimerEvent;
   private bosses: Boss[] = [];
   private activeBoss: Boss | null = null;
+  private worldTrees: Phaser.GameObjects.Image[] = [];
+  private bossCutscene = false;
+  private bossArenaArt = new Map<BossConfig["id"], Phaser.GameObjects.Graphics>();
+  private bossArenaBounds: { left: number; right: number; top: number; bottom: number } | null = null;
+  private bossArenaStyle: "lava" | "forest" | "mansion" | "castle" | null = null;
+  private resumeBossCheckpoint: PositionCheckpoint["boss"];
+  private hiddenArenaTrees = new Set<Phaser.GameObjects.Image>();
+  private passableArenaTrees = new Set<Phaser.GameObjects.Image>();
+  private castleArenaReady = false;
   private defeated = new Set<string>();
   private bossFailures = new Map<BossConfig["id"], number>();
   private companions = new Map<CompanionId, Companion>();
+  private recruitedCompanions = new Set<CompanionId>();
   private companionThreatReadyAt = new Map<CompanionId, number>();
   private resurrectionOrbs: { companion: Companion; sprite: Phaser.GameObjects.Container; x: number; y: number }[] = [];
   private deathScreen?: Phaser.GameObjects.GameObject[];
   private nextHealthRegenAt = 0;
   private hudUpdateElapsed = 0;
+  private positionCheckpointElapsed = 0;
   private interactables: Interactable[] = [];
   private gate!: Phaser.GameObjects.Image;
   private gateBars!: Phaser.GameObjects.Rectangle;
   private gateOpen = false;
   private dead = false;
+  private cyberEncounterOpen = false;
+  private resumedFromCheckpoint = false;
   private encounterSchedule!: EncounterSchedule;
-  private encounterWalkSavedAt = 0;
-  private lastEncounterPosition = { x: 0, y: 0 };
+  private encounterScheduleSavedAt = 0;
 
   // ── SAVE STATE ──
-  // The hero's chosen name (jv-marc greets them with it)
+  // The hero's chosen name (Marc greets them with it)
   private heroName = "Traveler";
   // The hero's look, chosen on /create. We carry it through every save
   // we write — otherwise the first in-game save would erase it.
   private heroConfig?: SaveData["hero"];
   // Which memory stones have been read
   private memoriesRead = new Set<string>();
+  private storyFlags = new Set<string>();
   // The quest tracker: which goals are done, which one is current
   private quests = new QuestLog();
   // ── SAFE TOWN MULTIPLAYER ──
@@ -201,6 +225,7 @@ export class ForestScene extends Phaser.Scene {
     this.heroName = save.name || "Traveler";
     this.heroConfig = save.hero;
     this.memoriesRead = new Set(save.memoriesRead);
+    this.storyFlags = new Set(save.storyFlags ?? []);
     this.quests = new QuestLog(save.questsDone);
 
     this.physics.world.setBounds(0, 0, WORLD.w, WORLD.h);
@@ -209,11 +234,20 @@ export class ForestScene extends Phaser.Scene {
     // 1) Create the hero  2) create the systems  3) connect them
     // CHECKPOINT: if the last save happened in THIS scene, the hero
     // stands back up exactly where they were. Otherwise, the spawn point.
-    const startPos = save.pos?.scene === "Forest" ? save.pos : SPAWN;
+    const recoveryChoice = takePositionRecoveryChoice();
+    this.resumedFromCheckpoint = recoveryChoice === "resume";
+    const positionCheckpoint = recoveryChoice === "safe-zone" ? null : loadPositionCheckpoint();
+    this.recruitedCompanions = new Set(positionCheckpoint?.allies ?? save.recruited ?? []);
+    this.resumeBossCheckpoint = recoveryChoice === "resume" && positionCheckpoint?.scene === "Forest"
+      ? positionCheckpoint.boss
+      : undefined;
+    if (recoveryChoice === "safe-zone") clearPositionCheckpoint();
+    const savedPosition = positionCheckpoint ?? (recoveryChoice === "safe-zone" ? null : save.pos);
+    const startPos = savedPosition?.scene === "Forest" ? savedPosition : SPAWN;
     this.player = new Player(this, startPos.x, startPos.y);
-    this.lastEncounterPosition = { x: this.player.x, y: this.player.y };
+    this.savePositionCheckpoint();
     this.encounterSchedule = this.readEncounterSchedule();
-    this.encounterWalkSavedAt = this.encounterSchedule.distanceSinceEncounter;
+    this.encounterScheduleSavedAt = this.encounterSchedule.elapsedMs;
     this.remotePlayers = new RemotePlayers(this);
     this.nextHealthRegenAt = this.time.now + 5000;
     this.input2 = new CombatInput(this);
@@ -239,12 +273,15 @@ export class ForestScene extends Phaser.Scene {
       if (!this.dead) this.input2.context = "gameplay";
     };
     window.addEventListener(PORTFOLIO_CLOSE_EVENT, onPortfolioClosed);
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    const cleanupPortfolioListener = () => {
       window.removeEventListener(PORTFOLIO_CLOSE_EVENT, onPortfolioClosed);
-    });
-    this.events.on(Phaser.Scenes.Events.RESUME, () => {
+    };
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanupPortfolioListener);
+    this.events.once(Phaser.Scenes.Events.DESTROY, cleanupPortfolioListener);
+    const onResume = () => {
       this.input2.context = "gameplay";
-    });
+    };
+    this.events.on(Phaser.Scenes.Events.RESUME, onResume);
 
     this.buildCharacters(save);
     this.physics.add.collider(this.player.sprite, this.colliders);
@@ -253,14 +290,32 @@ export class ForestScene extends Phaser.Scene {
     const cam = this.cameras.main;
     cam.setBounds(0, 0, WORLD.w, WORLD.h);
     cam.startFollow(this.player.sprite, true, 0.1, 0.1);
+    if (this.resumeBossCheckpoint) this.restoreBossFight(this.resumeBossCheckpoint);
     cam.fadeIn(800, 0, 0, 0);
 
     // Tell the HUD which world is live (for the pause menu), and the current quest
     EventBus.emit(EVT.worldReady, "Forest");
     this.quests.push();
 
-    // After the fade-in, jv-marc greets you BY NAME: "Welcome, Andre..."
+    // After the fade-in, Marc greets you BY NAME: "Welcome, Andre..."
     this.time.delayedCall(900, () => {
+      if (
+        this.resumedFromCheckpoint ||
+        this.storyFlags.has("forest-intro") ||
+        this.quests.completedIds.includes("meet-elder")
+      ) {
+        this.storyFlags.add("forest-intro");
+        if (!this.quests.completedIds.includes("meet-elder")) {
+          this.quests.complete("meet-elder");
+          this.save();
+        }
+
+        this.startZombieWaves();
+        return;
+      }
+
+      this.storyFlags.add("forest-intro");
+      this.save();
       const [first, ...rest] = STORY.elderIntro;
       this.talk([{ speaker: first.speaker, text: `Welcome, ${this.heroName}.` }, ...rest], () => {
         this.quests.complete("meet-elder");
@@ -287,45 +342,36 @@ export class ForestScene extends Phaser.Scene {
       this.save();
       window.location.href = "../";
     };
+    const onPageHide = () => this.savePositionCheckpoint();
+    window.addEventListener("pagehide", onPageHide);
     EventBus.on(EVT.pause, onPause);
     EventBus.on(EVT.pauseQuit, onQuit);
     const onCyberEncounterComplete = () => {
-      this.scene.resume();
+      const manager = this.game?.scene;
+      if (!this.cyberEncounterOpen || !manager || manager.getScene("Forest") !== this) return;
+      this.cyberEncounterOpen = false;
+      this.physics.world.resume();
+      this.time.paused = false;
+      this.tweens.resumeAll();
       this.input2.context = "gameplay";
     };
     EventBus.on(EVT.cyberEncounterComplete, onCyberEncounterComplete);
-    const startBossIn2d = (request: { id: BossConfig["id"] }) => {
-      const boss = this.activeBoss;
-      if (!boss || boss.cfg.id !== request.id) return;
-      this.scene.resume();
-      this.input2.context = "gameplay";
-      boss.start();
-    };
-    const finishBossIn3d = (request: { id: BossConfig["id"] }) => {
-      const boss = this.activeBoss;
-      if (!boss || boss.cfg.id !== request.id) return;
-      this.scene.resume();
-      this.input2.context = "gameplay";
-      boss.start();
-      boss.takeHit({
-        damage: boss.cfg.maxHp,
-        from: new Phaser.Math.Vector2(this.player.x, this.player.y),
-        heavy: true,
-      });
-    };
-    EventBus.on(EVT.boss3dCancel, startBossIn2d);
-    EventBus.on(EVT.boss3dComplete, finishBossIn3d);
     // When this scene shuts down (leaving for the menu or the Future Kingdom),
     // remove our listeners and autosave, so no progress is ever lost.
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    let disposed = false;
+    const cleanup = () => {
+      if (disposed) return;
+      disposed = true;
       EventBus.off(EVT.pause, onPause);
       EventBus.off(EVT.pauseQuit, onQuit);
       EventBus.off(EVT.cyberEncounterComplete, onCyberEncounterComplete);
-      EventBus.off(EVT.boss3dCancel, startBossIn2d);
-      EventBus.off(EVT.boss3dComplete, finishBossIn3d);
+      window.removeEventListener("pagehide", onPageHide);
+      this.events.off(Phaser.Scenes.Events.RESUME, onResume);
       this.presence.leave(); // walk out of the shared town square
       this.save();
-    });
+    };
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
+    this.events.once(Phaser.Scenes.Events.DESTROY, cleanup);
   }
 
   // ── SAFE TOWN PRESENCE ──
@@ -374,14 +420,39 @@ export class ForestScene extends Phaser.Scene {
       memoriesRead: [...this.memoriesRead],
       questsDone: this.quests.completedIds,
       savedAt: Date.now(),
+      storyFlags: [...this.storyFlags],
+      recruited: [...this.recruitedCompanions],
       // The checkpoint: this scene, this exact spot.
       pos: { scene: "Forest", x: Math.round(this.player.x), y: Math.round(this.player.y) },
       // Carry the hero's look forward so it survives every save.
       ...(this.heroConfig ? { hero: this.heroConfig } : {}),
     };
     writeSave(data);
+    this.savePositionCheckpoint();
     // The HUD shows a small "Saved ✓" flash so the player trusts it
     EventBus.emit(EVT.saved);
+  }
+
+  private savePositionCheckpoint() {
+    const activeBoss = this.activeBoss;
+    const boss = activeBoss?.alive && this.bossArenaBounds && this.bossArenaStyle &&
+      this.bossArenaStyle !== "mansion"
+      ? {
+          id: activeBoss.cfg.id,
+          hp: activeBoss.hp,
+          x: activeBoss.x,
+          y: activeBoss.y,
+          arenaStyle: this.bossArenaStyle,
+          bounds: this.bossArenaBounds,
+        }
+      : undefined;
+    writePositionCheckpoint({
+      scene: "Forest",
+      x: Math.round(this.player.x),
+      y: Math.round(this.player.y),
+      allies: [...this.recruitedCompanions],
+      ...(boss ? { boss } : {}),
+    });
   }
 
   private openPortfolio() {
@@ -503,6 +574,7 @@ export class ForestScene extends Phaser.Scene {
     this.physics.add.existing(t, true);
     (t.body as Phaser.Physics.Arcade.StaticBody).setSize(30, 16, false).setOffset(40, 106);
     this.colliders.add(t);
+    this.worldTrees.push(t);
   }
 
   private buildBuildings() {
@@ -662,6 +734,7 @@ export class ForestScene extends Phaser.Scene {
           return;
         }
         this.talk([{ speaker: cfg.name, text: cfg.intro }], () => {
+          this.recruitedCompanions.add(cfg.id);
           companion.recruit();
           station?.setVisible(false);
           EventBus.emit(EVT.toast, `${cfg.title} joined your team · ability ${cfg.key}`);
@@ -672,11 +745,15 @@ export class ForestScene extends Phaser.Scene {
       recruit.setScale(1 / 3);
       recruit.setLabel(`[F] Meet ${cfg.title}`);
       this.interactables.push(recruit);
+      if (this.recruitedCompanions.has(cfg.id)) {
+        companion.recruit({ x: this.player.x, y: this.player.y });
+        recruit.setVisible(false);
+      }
     });
 
     // Helper to place something you can press F on.
     // "lines" is a FUNCTION that returns the dialogue, so the text can change
-    // later (jv-marc says something new after all three lords are beaten).
+    // later (Marc says something new after all three lords are beaten).
     // memoryId (optional) = remember this stone as "read" in the save file.
     const add = (x: number, y: number, tex: string, name: string, lines: () => readonly DialogueLine[], label = "[F] Talk", memoryId?: string) => {
       const it = new Interactable(this, x, y, tex, name, () => {
@@ -691,9 +768,9 @@ export class ForestScene extends Phaser.Scene {
       this.interactables.push(it);
       return it;
     };
-    // jv-marc, next to spawn. After all three lords he says the "after" lines;
+    // Marc, next to spawn. After all three lords he says the "after" lines;
     // otherwise he repeats the intro (with the hero's name).
-    add(SPAWN.x + 110, SPAWN.y - 20, "elder", "jv-marc", () => {
+    add(SPAWN.x + 110, SPAWN.y - 20, "elder", "Marc", () => {
       if (this.defeated.size >= 3) return STORY.elderAfterBosses;
       const [first, ...rest] = STORY.elderIntro;
       return [{ speaker: first.speaker, text: `Welcome, ${this.heroName}.` }, ...rest];
@@ -759,12 +836,12 @@ export class ForestScene extends Phaser.Scene {
     this.interactables.push(gateNpc);
 
     // If the save says the gate was already opened, restore that (quietly).
-    if (save.gateOpen) this.openGate(true);
+    if (save.gateOpen || this.defeated.size >= 3) this.openGate(true);
   }
 
   // ── GAME LOOP ────────────────────────────────────────────────
   update(time: number, delta: number) {
-    if (this.dead) return;
+    if (this.dead || this.cyberEncounterOpen) return;
     // On the very first frame, re-announce ourselves to the HUD. The HUD scene
     // may have been created after us, so create()'s announcement can be missed.
     if (!this.announced) {
@@ -775,7 +852,7 @@ export class ForestScene extends Phaser.Scene {
     this.collectResurrectionOrbs();
     this.movement.update(time);
     this.player.updateVisuals(time);
-    if (this.updateCyberEncounter()) return;
+    if (this.updateCyberEncounter(delta)) return;
 
     // Cursor parallax: world shifts slightly toward the mouse
     const p = this.input.activePointer;
@@ -795,10 +872,11 @@ export class ForestScene extends Phaser.Scene {
     }
 
     this.bosses.forEach((b) => b.update(time));
+    this.constrainBossArena();
     const playerIsInteracting = this.input2.context !== "gameplay";
     this.zombies.forEach((zombie) => zombie.update(time, delta, this.player, playerIsInteracting));
     if (!playerIsInteracting) this.updateCompanionThreats(time);
-    this.companions.forEach((companion) => companion.update(this.player, time));
+    if (!this.bossCutscene) this.companions.forEach((companion) => companion.update(this.player, time));
     this.updateThiefBasicAttack(time);
     this.zombies = this.zombies.filter((zombie) => zombie.alive);
     this.checkBossTriggers();
@@ -814,12 +892,17 @@ export class ForestScene extends Phaser.Scene {
     }
 
     this.updatePresence();
+    this.positionCheckpointElapsed += delta;
+    if (this.positionCheckpointElapsed >= 1000) {
+      this.positionCheckpointElapsed %= 1000;
+      this.savePositionCheckpoint();
+    }
   }
 
   private readEncounterSchedule(): EncounterSchedule {
     try {
-      const raw = localStorage.getItem("legend-cyber-encounter-schedule-v1");
-      if (!raw) return createEncounterSchedule(Date.now());
+      const raw = localStorage.getItem("legend-cyber-encounter-schedule-v2");
+      if (!raw) return createEncounterSchedule();
       const parsed: unknown = JSON.parse(raw);
       if (!isEncounterSchedule(parsed)) {
         throw new Error("The saved random encounter schedule has an unexpected format.");
@@ -828,44 +911,49 @@ export class ForestScene extends Phaser.Scene {
     } catch (error) {
       console.error("Could not load the random cyber encounter schedule.", error);
       EventBus.emit(EVT.toast, "Random encounter timing started fresh because its local save could not be read.");
-      return createEncounterSchedule(Date.now());
+      return createEncounterSchedule();
     }
   }
 
   private saveEncounterSchedule() {
     try {
-      localStorage.setItem("legend-cyber-encounter-schedule-v1", JSON.stringify(this.encounterSchedule));
+      localStorage.setItem("legend-cyber-encounter-schedule-v2", JSON.stringify(this.encounterSchedule));
     } catch (error) {
       console.error("Could not save the random cyber encounter schedule.", error);
       EventBus.emit(EVT.toast, "Random encounter progress could not be saved in this browser.");
     }
   }
 
-  private updateCyberEncounter(): boolean {
-    const x = this.player.x;
-    const y = this.player.y;
-    const walked = Math.hypot(x - this.lastEncounterPosition.x, y - this.lastEncounterPosition.y);
-    this.lastEncounterPosition = { x, y };
-
-    if (this.input2.context !== "gameplay" || walked <= 0 || (this.player.sprite.body?.velocity.length() ?? 0) <= 10) {
+  private updateCyberEncounter(delta: number): boolean {
+    if (
+      this.input2.context !== "gameplay" ||
+      this.activeBoss ||
+      isInsideSafeZone(this.player.x, this.player.y)
+    ) {
       return false;
     }
 
-    this.encounterSchedule = advanceEncounterSchedule(this.encounterSchedule, walked);
-    if (this.encounterSchedule.distanceSinceEncounter - this.encounterWalkSavedAt >= 100) {
-      this.encounterWalkSavedAt = this.encounterSchedule.distanceSinceEncounter;
+    if (!this.encounterSchedule.started) {
+      this.encounterSchedule = startEncounterSchedule(this.encounterSchedule);
       this.saveEncounterSchedule();
     }
-    const now = Date.now();
-    if (!isEncounterReady(this.encounterSchedule, now)) return false;
+    this.encounterSchedule = advanceEncounterSchedule(this.encounterSchedule, delta);
+    if (this.encounterSchedule.elapsedMs - this.encounterScheduleSavedAt >= 5000) {
+      this.encounterScheduleSavedAt = this.encounterSchedule.elapsedMs;
+      this.saveEncounterSchedule();
+    }
+    if (!isEncounterReady(this.encounterSchedule)) return false;
 
     const encounter = pickCyberEncounter();
-    this.encounterSchedule = completeEncounterSchedule(this.encounterSchedule, now);
-    this.encounterWalkSavedAt = 0;
+    this.encounterSchedule = completeEncounterSchedule(this.encounterSchedule);
+    this.encounterScheduleSavedAt = 0;
     this.saveEncounterSchedule();
+    this.cyberEncounterOpen = true;
     this.input2.context = "locked";
     this.player.sprite.setVelocity(0, 0);
-    this.scene.pause();
+    this.physics.world.pause();
+    this.time.paused = true;
+    this.tweens.pauseAll();
     EventBus.emit(EVT.cyberEncounterOpen, encounter);
     return true;
   }
@@ -879,10 +967,16 @@ export class ForestScene extends Phaser.Scene {
   private talk(lines: readonly DialogueLine[], onDone?: () => void) {
     this.input2.context = "dialogue";
     this.player.sprite.setVelocity(0, 0);
-    EventBus.once(EVT.dialogueClosed, () => {
+    const onDialogueClosed = () => {
+      this.events.off(Phaser.Scenes.Events.SHUTDOWN, removePendingDialogue);
+      this.events.off(Phaser.Scenes.Events.DESTROY, removePendingDialogue);
       this.input2.context = "gameplay";
       onDone?.();
-    });
+    };
+    const removePendingDialogue = () => EventBus.off(EVT.dialogueClosed, onDialogueClosed);
+    EventBus.once(EVT.dialogueClosed, onDialogueClosed);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, removePendingDialogue);
+    this.events.once(Phaser.Scenes.Events.DESTROY, removePendingDialogue);
     EventBus.emit(EVT.dialogueOpen, lines);
   }
 
@@ -1143,11 +1237,262 @@ export class ForestScene extends Phaser.Scene {
       this.activeBoss = boss;
       this.companions.get("shield")?.resetBossDefense();
       this.cameras.main.shake(300, 0.004);
-      this.talk(STORY.bosses[boss.cfg.id].intro, () => {
-        this.scene.pause();
-        EventBus.emit(EVT.boss3dStart, { id: boss.cfg.id, name: boss.cfg.name });
-      });
+      const introFlag = `boss-intro:${boss.cfg.id}`;
+      const resumeFight = this.resumedFromCheckpoint && this.storyFlags.has(introFlag);
+      if (resumeFight) {
+        this.prepareBossArena(boss);
+      } else {
+        this.storyFlags.add(introFlag);
+        this.save();
+        this.talk(STORY.bosses[boss.cfg.id].intro, () => this.prepareBossArena(boss));
+      }
     }
+  }
+
+  private prepareBossArena(boss: Boss) {
+    this.input2.context = "locked";
+    this.player.sprite.setVelocity(0, 0);
+    this.cameras.main.once("camerafadeoutcomplete", () => {
+      if (boss.cfg.id === "self" && !this.castleArenaReady) {
+        this.playShadowCastleCutscene(boss);
+        return;
+      }
+      this.drawBossArena(boss.cfg.id, boss.cfg.id === "empire" ? "lava" : boss.cfg.id === "nike" ? "forest" : "castle", boss.x, boss.y);
+      this.cameras.main.fadeIn(650, 0, 0, 0);
+      this.cameras.main.once("camerafadeincomplete", () => this.showBossBattleCry(boss));
+    });
+    this.cameras.main.fadeOut(650, 0, 0, 0);
+  }
+
+  private showBossBattleCry(boss: Boss) {
+    const halfWidth = boss.cfg.id === "self" ? 450 : 560;
+    const halfHeight = boss.cfg.id === "self" ? 250 : 320;
+    this.bossArenaBounds = {
+      left: boss.x - halfWidth,
+      right: boss.x + halfWidth,
+      top: boss.y - halfHeight,
+      bottom: boss.y + halfHeight,
+    };
+    this.makeSomeArenaTreesPassable();
+    this.cameras.main.setBounds(boss.x - 800, boss.y - 500, 1600, 1000);
+    const battleCryFlag = `boss-battle-cry:${boss.cfg.id}`;
+    if (this.resumedFromCheckpoint && this.storyFlags.has(battleCryFlag)) {
+      boss.start();
+    } else {
+      this.storyFlags.add(battleCryFlag);
+      this.save();
+      this.talk(STORY.bosses[boss.cfg.id].battleCry, () => boss.start());
+    }
+  }
+
+  private makeSomeArenaTreesPassable() {
+    const bounds = this.bossArenaBounds;
+    if (!bounds) return;
+
+    let arenaTreeIndex = 0;
+    this.worldTrees.forEach((tree) => {
+      if (!tree.visible ||
+        tree.x < bounds.left || tree.x > bounds.right ||
+        tree.y < bounds.top || tree.y > bounds.bottom) return;
+      if (arenaTreeIndex++ % 2 !== 0) return;
+
+      (tree.body as Phaser.Physics.Arcade.StaticBody).enable = false;
+      this.passableArenaTrees.add(tree);
+    });
+  }
+
+  private restoreBossFight(recovery: NonNullable<PositionCheckpoint["boss"]>) {
+    const boss = this.bosses.find((candidate) => candidate.cfg.id === recovery.id);
+    if (!boss || this.defeated.has(recovery.id)) return;
+
+    boss.hp = Phaser.Math.Clamp(recovery.hp, 1, boss.cfg.maxHp);
+    boss.sprite.setPosition(recovery.x, recovery.y).setVisible(true).setAlpha(1).setScale(1);
+    boss.start();
+    this.activeBoss = boss;
+    this.companions.get("shield")?.resetBossDefense();
+
+    const { bounds } = recovery;
+    const centerX = (bounds.left + bounds.right) / 2;
+    const centerY = (bounds.top + bounds.bottom) / 2;
+    this.bossArenaBounds = { ...bounds };
+    this.drawBossArena(recovery.id, recovery.arenaStyle, centerX, centerY);
+    this.makeSomeArenaTreesPassable();
+    this.cameras.main.setBounds(centerX - 800, centerY - 500, 1600, 1000);
+    if (recovery.id === "self") this.castleArenaReady = true;
+  }
+
+  private constrainBossArena() {
+    const bounds = this.bossArenaBounds;
+    if (!bounds) return;
+
+    const x = Phaser.Math.Clamp(this.player.x, bounds.left + 38, bounds.right - 38);
+    const y = Phaser.Math.Clamp(this.player.y, bounds.top + 38, bounds.bottom - 38);
+    if (x !== this.player.x || y !== this.player.y) {
+      this.player.sprite.setPosition(x, y).setVelocity(0, 0);
+      this.player.sprite.body?.reset(x, y);
+    }
+
+    const boss = this.activeBoss;
+    if (!boss?.alive) return;
+    const bossX = Phaser.Math.Clamp(boss.x, bounds.left + boss.radius, bounds.right - boss.radius);
+    const bossY = Phaser.Math.Clamp(boss.y, bounds.top + boss.radius, bounds.bottom - boss.radius);
+    if (bossX !== boss.x || bossY !== boss.y) {
+      boss.sprite.setPosition(bossX, bossY).setDepth(bossY);
+    }
+  }
+
+  private playShadowCastleCutscene(boss: Boss) {
+    this.bossCutscene = true;
+    const centerX = boss.x;
+    const centerY = boss.y;
+    this.worldTrees.forEach((tree) => {
+      if (Phaser.Math.Distance.Between(tree.x, tree.y, centerX, centerY) > 560) return;
+      tree.setVisible(false);
+      (tree.body as Phaser.Physics.Arcade.StaticBody).enable = false;
+      this.hiddenArenaTrees.add(tree);
+    });
+    const hallArt = this.drawBossArena("self", "mansion", centerX, centerY);
+    const travelers = [this.player.sprite, ...[...this.companions.values()]
+      .filter((companion) => companion.sprite.visible)
+      .map((companion) => companion.sprite)];
+
+    this.player.sprite.setPosition(centerX, centerY + 245).setVelocity(0, 0);
+    travelers.slice(1).forEach((traveler, index) => {
+      const side = index % 2 === 0 ? -1 : 1;
+      const row = Math.floor(index / 2);
+      traveler.setPosition(centerX + side * (55 + row * 28), centerY + 265 + row * 26);
+    });
+    boss.sprite.setPosition(centerX, centerY - 185).setAlpha(0);
+    this.cameras.main.flash(260, 110, 75, 190);
+    this.tweens.add({
+      targets: boss.sprite,
+      alpha: 1,
+      duration: 360,
+      ease: "Steps(4)",
+    });
+    this.cameras.main.fadeIn(500, 0, 0, 0);
+    this.time.delayedCall(520, () => {
+      this.cameras.main.flash(180, 155, 110, 255);
+      travelers.forEach((traveler, index) => {
+        this.tweens.add({
+          targets: traveler,
+          y: traveler.y - 150,
+          duration: 1050,
+          delay: index * 45,
+          ease: "Linear",
+          onUpdate: () => traveler.setDepth(traveler.y),
+        });
+      });
+      this.time.delayedCall(1350, () => {
+        this.cameras.main.once("camerafadeoutcomplete", () => {
+          hallArt.destroy();
+          this.drawBossArena("self", "castle", centerX, centerY);
+          this.castleArenaReady = true;
+          this.player.sprite.setPosition(centerX, centerY + 85).setVelocity(0, 0);
+          travelers.slice(1).forEach((traveler, index) => {
+            const side = index % 2 === 0 ? -1 : 1;
+            traveler.setPosition(centerX + side * (54 + Math.floor(index / 2) * 28), centerY + 105 + Math.floor(index / 2) * 24);
+          });
+          this.bossCutscene = false;
+          boss.sprite.setPosition(centerX, centerY - 70).setAlpha(1).setDepth(centerY - 70);
+          this.cameras.main.fadeIn(650, 0, 0, 0);
+          this.cameras.main.once("camerafadeincomplete", () => this.showBossBattleCry(boss));
+        });
+        this.cameras.main.fadeOut(650, 0, 0, 0);
+      });
+    });
+  }
+
+  private drawBossArena(
+    id: BossConfig["id"],
+    style: "lava" | "forest" | "mansion" | "castle",
+    x: number,
+    y: number,
+  ) {
+    this.bossArenaStyle = style;
+    this.bossArenaArt.get(id)?.destroy();
+    const art = this.add.graphics().setDepth(-8);
+    this.bossArenaArt.set(id, art);
+
+    if (style === "lava") {
+      art.fillStyle(0x100d17, 1).fillRect(x - 800, y - 500, 1600, 1000);
+      art.fillStyle(0x38212a, 1).fillEllipse(x, y, 1500, 1000);
+      art.fillStyle(0x211722, 1).fillEllipse(x, y, 1200, 790);
+      art.fillStyle(0xff572b, 0.95).fillEllipse(x - 235, y + 100, 210, 115);
+      art.fillStyle(0xffa43a, 0.9).fillEllipse(x - 235, y + 100, 115, 48);
+      art.fillStyle(0xd83d27, 0.9).fillEllipse(x + 265, y - 150, 150, 88);
+      art.fillStyle(0x19151c, 1);
+      for (let i = 0; i < 13; i++) {
+        const rockX = x - 390 + i * 65;
+        const rockY = y - 265 + (i % 3) * 18;
+        art.fillRect(rockX, rockY, 42, 34);
+        art.fillTriangle(rockX, rockY + 12, rockX + 21, rockY - 30, rockX + 42, rockY + 12);
+      }
+      art.fillStyle(0x5c2a2a, 1);
+      for (let i = 0; i < 8; i++) {
+        const rockX = x - 330 + i * 92;
+        art.fillRect(rockX, y + 228 + (i % 2) * 20, 52, 34);
+      }
+    } else if (style === "forest") {
+      art.fillStyle(0x09131a, 1).fillRect(x - 800, y - 500, 1600, 1000);
+      art.fillStyle(0x19352d, 1).fillEllipse(x, y, 1500, 1000);
+      art.fillStyle(0x35513c, 1).fillEllipse(x, y, 1200, 790);
+      art.lineStyle(30, 0x69513a, 0.95).lineBetween(x - 390, y + 260, x - 155, y + 130);
+      art.lineStyle(22, 0x89704a, 0.9).lineBetween(x - 155, y + 130, x + 5, y + 20);
+      art.lineStyle(14, 0xa18455, 0.85).lineBetween(x + 5, y + 20, x + 40, y - 160);
+      for (let i = 0; i < 16; i++) {
+        const angle = (Math.PI * 2 * i) / 16;
+        const treeX = x + Math.cos(angle) * 365;
+        const treeY = y + Math.sin(angle) * 265;
+        art.fillStyle(0x39271f, 1).fillRect(treeX - 10, treeY + 4, 20, 34);
+        art.fillStyle(i % 2 ? 0x102c25 : 0x173b2d, 1).fillRect(treeX - 34, treeY - 25, 68, 34);
+        art.fillStyle(0x25503a, 1).fillRect(treeX - 25, treeY - 43, 50, 25);
+      }
+      art.fillStyle(0x594348, 1).fillRect(x - 24, y - 205, 48, 34);
+      art.fillStyle(0x8b679d, 1).fillRect(x - 9, y - 193, 18, 12);
+    } else if (style === "mansion") {
+      art.fillStyle(0x08070e, 1).fillRect(x - 800, y - 500, 1600, 1000);
+      art.fillStyle(0x34212a, 1).fillRect(x - 345, y - 330, 690, 650);
+      art.fillStyle(0x6a2330, 1).fillRect(x - 95, y - 330, 190, 650);
+      art.fillStyle(0xd0a44c, 1);
+      art.fillRect(x - 112, y - 330, 12, 650);
+      art.fillRect(x + 100, y - 330, 12, 650);
+      art.fillStyle(0x160e1b, 1);
+      for (let i = 0; i < 8; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const doorY = y - 250 + Math.floor(i / 2) * 145;
+        art.fillRect(x + side * 270 - 48, doorY, 96, 105);
+        art.lineStyle(8, 0xb18a43, 1).strokeRect(x + side * 282 - 48, doorY - 5, 96, 115);
+        art.fillStyle(0x0b0910, 1).fillRect(x + side * 270 + (side < 0 ? 34 : -43), doorY + 22, 8, 8);
+        art.fillStyle(0xd6ac60, 1);
+      }
+      art.fillStyle(0xf1bd62, 1);
+      for (let i = 0; i < 5; i++) {
+        art.fillRect(x - 185 + i * 92, y - 300 + (i % 2) * 145, 12, 20);
+      }
+    } else {
+      art.fillStyle(0x152744, 1).fillRect(x - 800, y - 500, 1600, 1000);
+      art.fillStyle(0x8aaed2, 0.9);
+      for (let i = 0; i < 7; i++) art.fillEllipse(x - 390 + i * 125, y + 250 + (i % 2) * 22, 150, 38);
+      art.fillStyle(0x574b49, 1).fillEllipse(x, y + 80, 1560, 1000);
+      art.fillStyle(0x455b42, 1).fillEllipse(x, y + 20, 1460, 900);
+      art.fillStyle(0xbbb5a8, 1);
+      art.fillRect(x - 310, y - 135, 95, 235);
+      art.fillRect(x + 215, y - 165, 100, 265);
+      art.fillRect(x - 220, y - 75, 440, 150);
+      art.fillStyle(0x766c68, 1);
+      art.fillTriangle(x - 330, y - 135, x - 262, y - 205, x - 205, y - 135);
+      art.fillTriangle(x + 195, y - 165, x + 265, y - 230, x + 335, y - 165);
+      art.fillStyle(0x655b61, 1);
+      for (let i = 0; i < 7; i++) {
+        const pillarX = x - 180 + i * 60;
+        art.fillRect(pillarX, y + 88, 25, 95);
+        art.fillRect(pillarX - 8, y + 82, 41, 12);
+      }
+      art.fillStyle(0xffe6a1, 0.9).fillRect(x - 10, y - 3, 20, 34);
+    }
+
+    return art;
   }
 
   // Runs when a lord's health hits 0. This is where a lesson becomes a power.
@@ -1155,6 +1500,8 @@ export class ForestScene extends Phaser.Scene {
     sfx.bossDown();
     this.defeated.add(b.cfg.id);
     this.activeBoss = null;
+    this.input2.context = "locked";
+    this.player.sprite.setVelocity(0, 0);
     EventBus.emit(EVT.bossBar, null);
     this.levelUp(b.cfg.xpReward);
     // GROWTH: each lesson becomes a power
@@ -1164,17 +1511,55 @@ export class ForestScene extends Phaser.Scene {
     else if (b.cfg.id === "nike") this.player.unlocked.add("aura");
     // Each lord is also a quest on the main path
     this.quests.complete(b.cfg.id);
+    this.save();
     const nextBoss = this.bosses.find((candidate) => !this.defeated.has(candidate.cfg.id));
     if (nextBoss) {
       nextBoss.activate();
       EventBus.emit(EVT.toast, `${nextBoss.cfg.name} has appeared`);
     }
-    this.time.delayedCall(900, () =>
+    this.time.delayedCall(900, () => this.returnFromBossArena(b, () => {
       this.talk(STORY.bosses[b.cfg.id].lesson, () => {
         if (this.defeated.size >= 3) this.openGate();
         this.save();
-      }),
-    );
+      });
+    }));
+  }
+
+  private returnFromBossArena(boss: Boss, afterReturn: () => void) {
+    if (!this.bossArenaBounds) {
+      afterReturn();
+      return;
+    }
+
+    this.cameras.main.once("camerafadeoutcomplete", () => {
+      this.clearBossArena(boss.cfg.id);
+      this.cameras.main.once("camerafadeincomplete", () => {
+        this.input2.context = "gameplay";
+        afterReturn();
+      });
+      this.cameras.main.fadeIn(600, 0, 0, 0);
+    });
+    this.cameras.main.fadeOut(600, 0, 0, 0);
+  }
+
+  private clearBossArena(bossId: BossConfig["id"]) {
+    this.bossArenaArt.get(bossId)?.destroy();
+    this.bossArenaArt.delete(bossId);
+    this.bossArenaBounds = null;
+    this.bossArenaStyle = null;
+    this.cameras.main.setBounds(0, 0, WORLD.w, WORLD.h);
+    this.passableArenaTrees.forEach((tree) => {
+      if (!tree.active) return;
+      (tree.body as Phaser.Physics.Arcade.StaticBody).enable = true;
+    });
+    this.passableArenaTrees.clear();
+    this.hiddenArenaTrees.forEach((tree) => {
+      if (!tree.active) return;
+      tree.setVisible(true);
+      (tree.body as Phaser.Physics.Arcade.StaticBody).enable = true;
+    });
+    this.hiddenArenaTrees.clear();
+    if (bossId === "self") this.castleArenaReady = false;
   }
 
   // Unlocks the path east to the Future Kingdom.
@@ -1286,6 +1671,7 @@ export class ForestScene extends Phaser.Scene {
         this.deathScreen = undefined;
         this.activeBoss?.reset();
         this.activeBoss = null;
+        if (failedBoss) this.clearBossArena(failedBoss.cfg.id);
         EventBus.emit(EVT.bossBar, null);
         this.player.health = this.player.maxHealth;
         this.player.sprite.setPosition(SPAWN.x, SPAWN.y).setAlpha(0);

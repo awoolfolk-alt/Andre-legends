@@ -50,9 +50,13 @@ export class Companion {
     return true;
   }
 
-  recruit() {
+  recruit(position?: { x: number; y: number }) {
     if (this.fallen) return;
     this.recruited = true;
+    if (position) {
+      this.sprite.setPosition(position.x, position.y);
+      this.nameTag.setPosition(position.x, position.y - 54);
+    }
     this.sprite.setVisible(true);
     this.nameTag.setVisible(true);
     this.nextAbilityAt = 0;

@@ -33,6 +33,19 @@ describe("SQL Detective sandbox", () => {
     expect(executeReadOnlySql(first, query).rows).not.toEqual(executeReadOnlySql(second, query).rows);
   });
 
+  it("plants the evidence that the SOC cases look for", async () => {
+    const db = await createSqlTrainingDatabase(14);
+    databases.push(db);
+    const brute = executeReadOnlySql(db, "SELECT username, COUNT(*) AS failures FROM log_in_attempts WHERE success = 0 GROUP BY username HAVING COUNT(*) >= 10");
+    expect(brute.rows.map((row) => row[0])).toContain("bmoreno");
+    const spray = executeReadOnlySql(db, "SELECT ip_address, COUNT(DISTINCT username) AS accounts FROM log_in_attempts WHERE success = 0 GROUP BY ip_address HAVING COUNT(DISTINCT username) >= 5");
+    expect(spray.rows.map((row) => row[0])).toEqual(["198.51.100.77"]);
+    const ghost = executeReadOnlySql(db, "SELECT machines.device_id FROM machines LEFT JOIN employees ON machines.device_id = employees.device_id WHERE employees.username IS NULL");
+    expect(ghost.rows).toEqual([["D-199"]]);
+    const injections = executeReadOnlySql(db, "SELECT path FROM web_logs WHERE path LIKE '%1=1%' OR path LIKE '%UNION%' OR path LIKE '%DROP%'");
+    expect(injections.rows).toHaveLength(3);
+  });
+
   it("uses bound parameters for the simulated login-injection lesson", async () => {
     const db = await createSqlTrainingDatabase(13);
     databases.push(db);

@@ -10,6 +10,7 @@ import PhishHunt from "@/components/PhishHunt";
 import PacketLab from "@/components/PacketLab";
 import PowerShellOps from "@/components/PowerShellOps";
 import SQLDetective from "@/components/SQLDetective";
+import QueryCheatSheet from "@/components/QueryCheatSheet";
 import SOCShift from "@/components/SOCShift";
 import TerminalOps from "@/components/TerminalOps";
 import TypingDojo from "@/components/TypingDojo";
@@ -23,7 +24,7 @@ import {
 } from "@/game/data/securityPlus";
 
 type Request = { subject: StudySubjectId; stationId: string };
-type Mode = "guide" | "quiz" | "scenario" | "recall" | "calculate" | "sequence" | "dojo" | "cyberprep" | "terminal" | "powershell" | "phish" | "sql" | "packet" | "cohort" | "found-device" | "soc" | "incident";
+type Mode = "guide" | "quiz" | "scenario" | "recall" | "calculate" | "sequence" | "dojo" | "cyberprep" | "terminal" | "powershell" | "phish" | "sql" | "cheatsheet" | "packet" | "cohort" | "found-device" | "soc" | "incident";
 type StationProgress = { answered: number; correct: number; missed: Record<string, number> };
 type Progress = Record<string, StationProgress>;
 type Question = StudyQuestion | StudyScenario;
@@ -143,7 +144,7 @@ function choicesFor(question: Question) {
   return question.options.map((option, index) => ({ option, index }));
 }
 
-export default function StudyStationBridge() {
+export default function StudyStationBridge({ onVisibilityChange }: { onVisibilityChange: (visible: boolean) => void }) {
   const [request, setRequest] = useState<Request | null>(null);
   const [visible, setVisible] = useState(false);
   const [stationId, setStationId] = useState(SECURITY_PLUS_STATIONS[0].id);
@@ -186,6 +187,7 @@ export default function StudyStationBridge() {
           setControlsOpen(false);
           setActivityStarted(false);
           setActivityIndex(0);
+          onVisibilityChange(true);
           setVisible(false);
           requestAnimationFrame(() => setVisible(true));
         };
@@ -253,6 +255,7 @@ export default function StudyStationBridge() {
 
   function closeTerminal() {
     setVisible(false);
+    onVisibilityChange(false);
     window.setTimeout(() => {
       setRequest(null);
       if (!closeStationRef.current) {
@@ -502,7 +505,7 @@ export default function StudyStationBridge() {
               aria-expanded={controlsOpen}
               className="flex min-h-12 w-full items-center justify-between gap-3 px-4 py-2 text-left font-mono text-xs text-[#d4e4d3] hover:bg-white/5"
             >
-              <span><span className="text-[#9bc5a8]">STUDY MENU</span> · {station.name} · {mode === "guide" ? "Study guide" : mode === "dojo" ? "Typing Dojo" : mode === "cyberprep" ? "CyberPrep quiz" : mode === "terminal" ? "Terminal Ops" : mode === "powershell" ? "PowerShell Ops" : mode === "phish" ? "Phish Hunt" : mode === "sql" ? "SQL Detective" : mode === "packet" ? "Packet Lab" : mode === "cohort" ? "Cohort Commons" : mode === "found-device" ? "Found Device" : mode === "soc" ? "SOC Shift" : mode === "incident" ? "Incident Commander" : station.activities[activityIndex]}</span>
+              <span><span className="text-[#9bc5a8]">STUDY MENU</span> · {station.name} · {mode === "guide" ? "Study guide" : mode === "dojo" ? "Typing Dojo" : mode === "cyberprep" ? "CyberPrep quiz" : mode === "terminal" ? "Terminal Ops" : mode === "powershell" ? "PowerShell Ops" : mode === "phish" ? "Phish Hunt" : mode === "sql" ? "SQL Detective" : mode === "cheatsheet" ? "SQL Cheat Sheet" : mode === "packet" ? "Packet Lab" : mode === "cohort" ? "Cohort Commons" : mode === "found-device" ? "Found Device" : mode === "soc" ? "SOC Shift" : mode === "incident" ? "Incident Commander" : station.activities[activityIndex]}</span>
               <span className="shrink-0 text-[#e7d8ac]">{controlsOpen ? "HIDE ▲" : "CHANGE / OPEN ▼"}</span>
             </button>
             {controlsOpen && (
@@ -599,6 +602,15 @@ export default function StudyStationBridge() {
                     </button>
                     <button
                       onClick={() => {
+                        beginMode("cheatsheet");
+                        setControlsOpen(false);
+                      }}
+                      className={modeButton(mode === "cheatsheet")}
+                    >
+                      READ · SQL Cheat Sheet
+                    </button>
+                    <button
+                      onClick={() => {
                         beginMode("packet");
                         setControlsOpen(false);
                       }}
@@ -652,9 +664,9 @@ export default function StudyStationBridge() {
           <section className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
             <div className="mx-auto max-w-6xl">
               <div className="mb-4 border-b border-[#405148] pb-4">
-                <p className="font-mono text-[10px] tracking-[0.25em] text-[#9bc5a8]">{mode === "dojo" || mode === "cyberprep" || mode === "terminal" || mode === "powershell" || mode === "phish" || mode === "sql" || mode === "packet" || mode === "cohort" || mode === "found-device" || mode === "soc" || mode === "incident" ? "CROSS-DISTRICT SKILL PRACTICE" : `STATION ${String(SECURITY_PLUS_STATIONS.indexOf(station) + 1).padStart(2, "0")} · SECURITY OPERATIONS`}</p>
-                <h1 className="mt-2 text-2xl font-bold text-[#f2e5b9] sm:text-3xl">{mode === "dojo" ? "Typing Dojo" : mode === "cyberprep" ? "Quiz & spaced review" : mode === "terminal" ? "Terminal Ops" : mode === "powershell" ? "PowerShell Ops" : mode === "phish" ? "Phish Hunt" : mode === "sql" ? "SQL Detective" : mode === "packet" ? "Packet Lab" : mode === "cohort" ? "Cohort Commons" : mode === "found-device" ? "Found Device" : mode === "soc" ? "SOC Shift" : mode === "incident" ? "Incident Commander" : station.name}</h1>
-                <p className="mt-2 max-w-3xl text-sm text-[#c5cebf]">{mode === "dojo" ? "Build accuracy and speed with cybersecurity terms, protocol ports, and practical security phrases." : mode === "cyberprep" ? "Practice original questions, revisit due cards, and see clear feedback for each answer." : mode === "terminal" ? "Practice beginner Bash commands in a safe, fictional filesystem." : mode === "powershell" ? "Practice Windows commands, pipeline filtering, and least-privilege concepts in a safe fictional system." : mode === "phish" ? "Inspect fictional messages across email, phone, social, QR, and MFA channels without opening real links." : mode === "sql" ? "Investigate randomly generated login and device records with real read-only SQLite queries." : mode === "packet" ? "Inspect a fake capture in three panes and practice Wireshark display filters separately from BPF capture filters." : mode === "cohort" ? "Opt into account-based leaderboards, fictional Boss Round raids, and peer-written study notes." : mode === "found-device" ? "Practice physical security, device investigation, and safe first-response decisions in original workplace scenarios." : mode === "soc" ? "Triage fictional alerts, search simulated logs, practice a response playbook, and keep a local field journal." : mode === "incident" ? "Practice a complete, fictional incident lifecycle from detection through reporting and lessons learned." : station.focus}</p>
+                <p className="font-mono text-[10px] tracking-[0.25em] text-[#9bc5a8]">{mode === "dojo" || mode === "cyberprep" || mode === "terminal" || mode === "powershell" || mode === "phish" || mode === "sql" || mode === "cheatsheet" || mode === "packet" || mode === "cohort" || mode === "found-device" || mode === "soc" || mode === "incident" ? "CROSS-DISTRICT SKILL PRACTICE" : `STATION ${String(SECURITY_PLUS_STATIONS.indexOf(station) + 1).padStart(2, "0")} · SECURITY OPERATIONS`}</p>
+                <h1 className="mt-2 text-2xl font-bold text-[#f2e5b9] sm:text-3xl">{mode === "dojo" ? "Typing Dojo" : mode === "cyberprep" ? "Quiz & spaced review" : mode === "terminal" ? "Terminal Ops" : mode === "powershell" ? "PowerShell Ops" : mode === "phish" ? "Phish Hunt" : mode === "sql" ? "SQL Detective" : mode === "cheatsheet" ? "SQL Cheat Sheet" : mode === "packet" ? "Packet Lab" : mode === "cohort" ? "Cohort Commons" : mode === "found-device" ? "Found Device" : mode === "soc" ? "SOC Shift" : mode === "incident" ? "Incident Commander" : station.name}</h1>
+                <p className="mt-2 max-w-3xl text-sm text-[#c5cebf]">{mode === "dojo" ? "Build accuracy and speed with cybersecurity terms, protocol ports, and practical security phrases." : mode === "cyberprep" ? "Practice original questions, revisit due cards, and see clear feedback for each answer." : mode === "terminal" ? "Practice beginner Bash commands in a safe, fictional filesystem." : mode === "powershell" ? "Practice Windows commands, pipeline filtering, and least-privilege concepts in a safe fictional system." : mode === "phish" ? "Inspect fictional messages across email, phone, social, QR, and MFA channels without opening real links." : mode === "sql" ? "Investigate randomly generated login and device records with real read-only SQLite queries." : mode === "cheatsheet" ? "The SQL a SOC analyst actually uses: what to know daily, what to know for deeper investigations, how to spot SQL injection, and how SQL maps to Splunk and Sentinel." : mode === "packet" ? "Inspect a fake capture in three panes and practice Wireshark display filters separately from BPF capture filters." : mode === "cohort" ? "Opt into account-based leaderboards, fictional Boss Round raids, and peer-written study notes." : mode === "found-device" ? "Practice physical security, device investigation, and safe first-response decisions in original workplace scenarios." : mode === "soc" ? "Triage fictional alerts, search simulated logs, practice a response playbook, and keep a local field journal." : mode === "incident" ? "Practice a complete, fictional incident lifecycle from detection through reporting and lessons learned." : station.focus}</p>
                 {incidentReturnMode && mode !== "incident" && <button type="button" onClick={() => beginMode("incident")} className="mt-3 min-h-10 rounded border border-[#c6d9a5] px-3 font-mono text-xs">RETURN TO INCIDENT COMMANDER</button>}
               </div>
 
@@ -664,6 +676,7 @@ export default function StudyStationBridge() {
               {mode === "powershell" && <PowerShellOps />}
               {mode === "phish" && <PhishHunt />}
               {mode === "sql" && <SQLDetective />}
+              {mode === "cheatsheet" && <QueryCheatSheet />}
               {mode === "packet" && <PacketLab />}
               {mode === "cohort" && <CohortCommons />}
               {mode === "found-device" && <FoundDevice onOpenLab={(nextMode) => { beginMode(nextMode); setControlsOpen(false); }} />}

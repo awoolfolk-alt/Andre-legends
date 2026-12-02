@@ -144,9 +144,11 @@ export class RoomScene extends Phaser.Scene {
       this.studyCloseHandler = () => this.returnFromStudyStation();
       this.studyTerminalOpen = false;
       EventBus.on(EVT.studyStationClose, this.studyCloseHandler);
-      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      const cleanup = () => {
         if (this.studyCloseHandler) EventBus.off(EVT.studyStationClose, this.studyCloseHandler);
-      });
+      };
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanup);
+      this.events.once(Phaser.Scenes.Events.DESTROY, cleanup);
     } else {
       this.cameras.main.setBackgroundColor("#100810");
       this.add.rectangle(width / 2, height / 2, width - 64, height - 64, 0x24101c)
@@ -230,6 +232,11 @@ export class RoomScene extends Phaser.Scene {
 
   private drawStudyOffice(width: number, height: number, subject: StudySubjectId) {
     const building = STUDY_BUILDINGS[subject];
+    // Buildings whose lessons aren't written yet show a typewriter message instead.
+    if (!building.available) {
+      this.drawComingSoon(width, height);
+      return;
+    }
     this.cameras.main.setBackgroundColor("#181b1c");
     this.add.rectangle(width / 2, height / 2, width - 52, height - 52, 0x30302b)
       .setStrokeStyle(4, 0x807453);
@@ -300,6 +307,96 @@ export class RoomScene extends Phaser.Scene {
     avatar.setDepth(12);
     this.studyAvatar = avatar;
     this.studyBusy = false;
+  }
+
+  // ── COMING SOON (A+ and Network+ labs) ─────────────────────────
+  // After the usual fade to black, a typewriter writes "This section is
+  // coming soon." one letter at a time, erases it, then types how to reach
+  // Andre. Each contact line is clickable once it has finished typing.
+  // WHY scene timers (this.time): they stop automatically when the player
+  // leaves the building, so nothing keeps typing in the background.
+  private drawComingSoon(width: number, height: number) {
+    this.cameras.main.setBackgroundColor("#000000");
+    this.add.rectangle(width / 2, height / 2, width, height, 0x000000).setDepth(1);
+    const style = {
+      fontFamily: "Consolas, \"Courier New\", monospace",
+      fontSize: "26px",
+      color: "#e7d8ac",
+      align: "center" as const,
+      wordWrap: { width: width - 120 },
+    };
+    const TYPE_MS = 60;    // time per letter
+    const ERASE_MS = 22;   // time per letter while erasing
+    const HOLD_MS = 1600;  // pause after a line finishes
+
+    const headline = this.add.text(width / 2, height / 2 - 20, "", style).setOrigin(0.5).setDepth(2);
+    const cursor = this.add.text(0, 0, "_", style).setOrigin(0, 0.5).setDepth(2);
+    this.tweens.add({ targets: cursor, alpha: 0, duration: 450, yoyo: true, repeat: -1 });
+    const placeCursor = (line: Phaser.GameObjects.Text) => {
+      cursor.setPosition(line.x + line.width / 2 + 2, line.y);
+    };
+
+    // Types `text` into `target` one letter at a time, then calls `done`.
+    const typeInto = (target: Phaser.GameObjects.Text, text: string, done: () => void) => {
+      let shown = 0;
+      this.time.addEvent({
+        delay: TYPE_MS,
+        repeat: text.length - 1,
+        callback: () => {
+          shown += 1;
+          target.setText(text.slice(0, shown));
+          placeCursor(target);
+          if (shown === text.length) done();
+        },
+      });
+    };
+    // Erases `target` from the end, one letter at a time.
+    const eraseFrom = (target: Phaser.GameObjects.Text, done: () => void) => {
+      let shown = target.text.length;
+      this.time.addEvent({
+        delay: ERASE_MS,
+        repeat: Math.max(0, shown - 1),
+        callback: () => {
+          shown -= 1;
+          target.setText(target.text.slice(0, shown));
+          placeCursor(target);
+          if (shown <= 0) done();
+        },
+      });
+    };
+
+    const contacts = [
+      { text: "LinkedIn: linkedin.com/in/andre-woolfolk-335243121", url: "https://www.linkedin.com/in/andre-woolfolk-335243121/" },
+      { text: "Email: andrewoolfolkjr98@gmail.com", url: "mailto:andrewoolfolkjr98@gmail.com" },
+      { text: "i.c.stars: awoolfolk@icstars.org", url: "mailto:awoolfolk@icstars.org" },
+    ];
+    const showContacts = () => {
+      headline.setY(height / 2 - 110).setFontSize(24);
+      typeInto(headline, "If you would like to support this platform, you can contact me @", () => {
+        const typeLine = (index: number) => {
+          if (index >= contacts.length) return;
+          const { text, url } = contacts[index];
+          const line = this.add.text(width / 2, height / 2 - 10 + index * 48, "", { ...style, fontSize: "21px", color: "#a9d8bd" })
+            .setOrigin(0.5).setDepth(2);
+          typeInto(line, text, () => {
+            // Finished typing: make it a real link.
+            line.setInteractive({ useHandCursor: true })
+              .on("pointerover", () => line.setColor("#f6d68a"))
+              .on("pointerout", () => line.setColor("#a9d8bd"))
+              .on("pointerdown", () => window.open(url, "_blank", "noopener"));
+            this.time.delayedCall(250, () => typeLine(index + 1));
+          });
+        };
+        this.time.delayedCall(350, () => typeLine(0));
+      });
+    };
+
+    // Wait for the fade-in from black to finish, then start typing.
+    this.time.delayedCall(1500, () => {
+      typeInto(headline, "This section is coming soon.", () => {
+        this.time.delayedCall(HOLD_MS, () => eraseFrom(headline, () => this.time.delayedCall(500, showContacts)));
+      });
+    });
   }
 
   private drawWorkstation(x: number, y: number, label: string, number: number, enabled: boolean, width: number) {

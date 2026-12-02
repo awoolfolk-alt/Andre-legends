@@ -1,6 +1,6 @@
 import * as Phaser from "phaser";
 
-// Anything you can walk up to and press F on: jv-marc, the Legend
+// Anything you can walk up to and press F on: Marc, the Legend
 // book, memory stones, the Future gate. They all share this class.
 // WHY: "talk to things" is the core of a story portfolio. Build it
 // once, reuse it everywhere.

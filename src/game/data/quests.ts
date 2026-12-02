@@ -17,7 +17,7 @@ export interface QuestDef {
 
 // The main path through Chapter 1, in order.
 export const QUESTS: QuestDef[] = [
-  { id: "meet-elder", title: "The Journey Begins", hint: "Speak with jv-marc in Safe Town" },
+  { id: "meet-elder", title: "The Journey Begins", hint: "Speak with Marc in Safe Town" },
   { id: "train", title: "Sharpen the Sword", hint: "Break a Doubt Totem (N combo / M heavy)" },
   { id: "read-legend", title: "Know the Legend", hint: "Read The Legend, the glowing book in Safe Town" },
   { id: "empire", title: "The Lesson of the Unknown", hint: "Face The Empire Revenant in the south-east arena" },

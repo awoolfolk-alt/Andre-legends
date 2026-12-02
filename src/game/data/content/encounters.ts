@@ -19,14 +19,12 @@ export type CyberEncounter = {
 };
 
 export type EncounterSchedule = {
-  lastEncounterAt: number;
-  distanceSinceEncounter: number;
-  distanceTarget: number;
+  started: boolean;
+  intervalIndex: 0 | 1 | 2;
+  elapsedMs: number;
 };
 
-export const ENCOUNTER_COOLDOWN_MS = 90_000;
-export const ENCOUNTER_DISTANCE_MIN = 520;
-export const ENCOUNTER_DISTANCE_MAX = 900;
+export const ENCOUNTER_INTERVALS_MS = [20_000, 40_000, 45_000] as const;
 
 const MALWARE_ENCOUNTERS: CyberEncounter[] = [
   {
@@ -131,55 +129,48 @@ function encounterFromMessage(message: PhishMessage, random: () => number): Cybe
   };
 }
 
-export function randomDistanceTarget(random: () => number = Math.random): number {
-  return Math.round(ENCOUNTER_DISTANCE_MIN + random() * (ENCOUNTER_DISTANCE_MAX - ENCOUNTER_DISTANCE_MIN));
-}
-
-export function createEncounterSchedule(now: number, random: () => number = Math.random): EncounterSchedule {
-  return {
-    lastEncounterAt: now,
-    distanceSinceEncounter: 0,
-    distanceTarget: randomDistanceTarget(random),
-  };
+export function createEncounterSchedule(): EncounterSchedule {
+  return { started: false, intervalIndex: 0, elapsedMs: 0 };
 }
 
 export function isEncounterSchedule(value: unknown): value is EncounterSchedule {
   if (!value || typeof value !== "object") return false;
   const schedule = value as Record<string, unknown>;
-  return typeof schedule.lastEncounterAt === "number"
-    && Number.isFinite(schedule.lastEncounterAt)
-    && schedule.lastEncounterAt >= 0
-    && typeof schedule.distanceSinceEncounter === "number"
-    && Number.isFinite(schedule.distanceSinceEncounter)
-    && schedule.distanceSinceEncounter >= 0
-    && typeof schedule.distanceTarget === "number"
-    && Number.isFinite(schedule.distanceTarget)
-    && schedule.distanceTarget >= ENCOUNTER_DISTANCE_MIN
-    && schedule.distanceTarget <= ENCOUNTER_DISTANCE_MAX;
+  return typeof schedule.started === "boolean"
+    && (schedule.intervalIndex === 0 || schedule.intervalIndex === 1 || schedule.intervalIndex === 2)
+    && typeof schedule.elapsedMs === "number"
+    && Number.isFinite(schedule.elapsedMs)
+    && schedule.elapsedMs >= 0;
+}
+
+export function startEncounterSchedule(schedule: EncounterSchedule): EncounterSchedule {
+  return { ...schedule, started: true };
 }
 
 export function advanceEncounterSchedule(
   schedule: EncounterSchedule,
-  walkedDistance: number,
+  elapsedMs: number,
 ): EncounterSchedule {
-  const validDistance = Number.isFinite(walkedDistance) ? Math.max(0, walkedDistance) : 0;
+  const validElapsedMs = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
   return {
     ...schedule,
-    distanceSinceEncounter: schedule.distanceSinceEncounter + validDistance,
+    elapsedMs: schedule.elapsedMs + (schedule.started ? validElapsedMs : 0),
   };
 }
 
-export function isEncounterReady(schedule: EncounterSchedule, now: number): boolean {
-  return now - schedule.lastEncounterAt >= ENCOUNTER_COOLDOWN_MS
-    && schedule.distanceSinceEncounter >= schedule.distanceTarget;
+export function isEncounterReady(schedule: EncounterSchedule): boolean {
+  return schedule.started && schedule.elapsedMs >= ENCOUNTER_INTERVALS_MS[schedule.intervalIndex];
 }
 
 export function completeEncounterSchedule(
   schedule: EncounterSchedule,
-  now: number,
-  random: () => number = Math.random,
 ): EncounterSchedule {
-  return createEncounterSchedule(now, random);
+  const intervalIndex = schedule.intervalIndex === 0 ? 1 : schedule.intervalIndex === 1 ? 2 : 0;
+  return {
+    started: true,
+    intervalIndex,
+    elapsedMs: 0,
+  };
 }
 
 export function pickCyberEncounter(

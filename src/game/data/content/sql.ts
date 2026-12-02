@@ -47,6 +47,14 @@ export async function createSqlTrainingDatabase(seed = Date.now()): Promise<Data
       email_client TEXT NOT NULL,
       os_patch_date TEXT NOT NULL
     );
+    CREATE TABLE web_logs (
+      request_id INTEGER PRIMARY KEY,
+      ip_address TEXT NOT NULL,
+      request_time TEXT NOT NULL,
+      method TEXT NOT NULL,
+      path TEXT NOT NULL,
+      status INTEGER NOT NULL
+    );
     CREATE TABLE lab_users (
       username TEXT PRIMARY KEY,
       password TEXT NOT NULL
@@ -69,6 +77,18 @@ export async function createSqlTrainingDatabase(seed = Date.now()): Promise<Data
       random() < 0.65 ? 1 : 0,
     ]);
   }
+
+  // ── Planted evidence for the SOC cases ──────────────────────────
+  // These rows are always the same, so every case has something real to find.
+  // Brute force: one account hammered from one IP, then a success at the end.
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    insertLogin.run([37 + attempt, "bmoreno", "2026-03-09", `02:${String(attempt + 1).padStart(2, "0")}`, "NLD", "203.0.113.45", 0]);
+  }
+  insertLogin.run([49, "bmoreno", "2026-03-09", "02:14", "NLD", "203.0.113.45", 1]);
+  // Password spray: one IP tries one password against many different accounts.
+  ["analyst", "jdoe", "kpatel", "tnguyen", "rlee", "bmoreno"].forEach((user, index) => {
+    insertLogin.run([50 + index, user, "2026-03-10", `03:${String(index * 2 + 1).padStart(2, "0")}`, "BRA", "198.51.100.77", 0]);
+  });
   insertLogin.free();
 
   const employeeRows = [
@@ -85,8 +105,25 @@ export async function createSqlTrainingDatabase(seed = Date.now()): Promise<Data
     insertEmployee.run([index + 1, device, username, department, office]);
     insertMachine.run([device, index % 2 ? "Windows 11" : "macOS 14", "Training Mail", `2026-02-${String(index + 5).padStart(2, "0")}`]);
   });
+  // A device that no employee owns: the "ghost device" case finds it with LEFT JOIN.
+  insertMachine.run(["D-199", "Windows 10", "Training Mail", "2025-06-30"]);
   insertEmployee.free();
   insertMachine.free();
+
+  // Web server requests. Three of them are SQL injection attempts.
+  const webRows: [string, string, string, string, number][] = [
+    ["192.0.2.44", "2026-03-11 09:02", "GET", "/products?id=12", 200],
+    ["192.0.2.51", "2026-03-11 09:05", "GET", "/search?q=running+shoes", 200],
+    ["203.0.113.9", "2026-03-11 09:07", "GET", "/login?user=admin' OR 1=1--", 500],
+    ["192.0.2.77", "2026-03-11 09:12", "POST", "/cart/add?item=88", 200],
+    ["203.0.113.9", "2026-03-11 09:14", "GET", "/search?q=shoes' UNION SELECT username, password FROM lab_users--", 500],
+    ["192.0.2.30", "2026-03-11 09:20", "GET", "/help/returns", 200],
+    ["203.0.113.9", "2026-03-11 09:23", "GET", "/item?id=5' DROP TABLE orders--", 500],
+    ["192.0.2.61", "2026-03-11 09:31", "GET", "/products?id=31", 404],
+  ];
+  const insertWeb = db.prepare("INSERT INTO web_logs VALUES (?, ?, ?, ?, ?, ?)");
+  webRows.forEach((row, index) => insertWeb.run([index + 1, ...row]));
+  insertWeb.free();
   db.run("INSERT INTO lab_users VALUES ('analyst', 'training-only-password')");
   db.run("PRAGMA query_only = ON");
   return db;

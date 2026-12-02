@@ -36,7 +36,7 @@ export const EVT = {
   // World (either) -> HUD: which world scene is live ("Forest" | "Kingdom"),
   // so the pause menu knows which scene to freeze
   worldReady: "world:ready",
-  // The boss-intro dialogue is complete: hand the encounter to the 3D arena.
+  // Legacy events for the standalone 3D prototype; live boss fights stay in 2D.
   boss3dStart: "boss:3dStart",
   // The 3D boss arena completed or was exited; return control to the world.
   boss3dComplete: "boss:3dComplete",

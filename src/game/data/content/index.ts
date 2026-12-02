@@ -70,11 +70,11 @@ export {
   advanceEncounterSchedule,
   completeEncounterSchedule,
   createEncounterSchedule,
-  ENCOUNTER_COOLDOWN_MS,
+  ENCOUNTER_INTERVALS_MS,
   isEncounterReady,
   isEncounterSchedule,
   pickCyberEncounter,
-  randomDistanceTarget,
+  startEncounterSchedule,
 } from "./encounters";
 export type { CyberEncounter, EncounterChoice, EncounterSchedule } from "./encounters";
 export type { QuizResponse, QuizResult } from "./quiz";

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import QueryCheatSheet from "@/components/QueryCheatSheet";
 import {
   searchSIEM,
   SIEM_ALERTS,
@@ -41,6 +42,7 @@ export default function SOCShift({ onOpenLab }: { onOpenLab: (mode: "terminal" |
   const [search, setSearch] = useState('metadata.event_type = "USER_LOGIN"');
   const [searchResult, setSearchResult] = useState<SIEMLog[] | null>(null);
   const [searchError, setSearchError] = useState("");
+  const [sheetOpen, setSheetOpen] = useState(false);
   const [checkedSteps, setCheckedSteps] = useState<string[]>([]);
   const [hintOpen, setHintOpen] = useState(false);
   const [journalText, setJournalText] = useState("");
@@ -151,8 +153,10 @@ export default function SOCShift({ onOpenLab }: { onOpenLab: (mode: "terminal" |
           <button type="button" onClick={runSearch} className="min-h-10 rounded bg-[#344c3b] px-4 font-mono text-xs">Search training logs</button>
           <button type="button" onClick={() => setSearch("index=main fail*")} className="min-h-10 rounded border border-[#405148] px-3 text-xs">SPL example</button>
           <button type="button" onClick={() => setSearch('metadata.event_type = "USER_LOGIN"')} className="min-h-10 rounded border border-[#405148] px-3 text-xs">UDM example</button>
+          <button type="button" onClick={() => setSheetOpen((open) => !open)} aria-expanded={sheetOpen} className="min-h-10 rounded border border-[#665d3e] px-3 text-xs">{sheetOpen ? "Close query cheat sheet" : "📖 Query cheat sheet (SQL ↔ SPL ↔ KQL)"}</button>
           {searchError && <p role="alert" className="self-center text-xs text-amber-200">{searchError}</p>}
         </div>
+        {sheetOpen && <div className="mt-3 rounded border border-[#665d3e] bg-[#141c18] p-3"><QueryCheatSheet start="siem" /></div>}
         {searchResult && <div className="mt-3 space-y-2" aria-live="polite">
           <p className="text-xs text-[#9bc5a8]">{searchResult.length} matching training events</p>
           {searchResult.map((log) => <p key={log.id} className="rounded border border-[#27352c] p-2 font-mono text-[10px] text-[#c7f1cf]">{toLogLine(log)}</p>)}
